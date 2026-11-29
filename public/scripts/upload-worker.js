@@ -198,23 +198,134 @@ async function uploadToYouTube(accessToken, videoPath, fileSize, metadata) {
 }
 
 /**
- * Reports upload completion back to Creator Hub.
+ * Uploads a Reel to Instagram using the Meta Graph API (v19.0).
+ * Instagram fetches the video directly from Creator Hub's public video-stream URL.
  */
-async function reportUploadComplete(job, videoId, youtubeLink) {
-  console.log(`📝 [Worker] Reporting upload complete to Creator Hub...`)
-  const res = await fetch(`${SERVER_URL}/api/worker/upload-complete`, {
+async function uploadReelToInstagram(accessToken, instagramUserId, videoUrl, caption) {
+  if (!instagramUserId) {
+    throw new Error('Missing Instagram User ID (ig-user-id) for channel')
+  }
+  if (!accessToken) {
+    throw new Error('Missing Instagram Access Token for channel')
+  }
+
+  console.log(`📤 [Worker] Creating Instagram Reel container for IG User ${instagramUserId}...`)
+
+  // Step 1: Create Reel media container
+  const containerRes = await fetch(`https://graph.facebook.com/v19.0/${instagramUserId}/media`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      apiKey: API_KEY,
-      automationId: job.automationId,
-      channelId: job.channel.id,
-      campaignId: job.campaign.id,
-      youtubeVideoId: videoId,
-      youtubeLink: youtubeLink,
-      title: job.clip.title,
-      clipFilename: job.clip.filename,
+      media_type: 'REELS',
+      video_url: videoUrl,
+      caption: caption || '',
+      access_token: accessToken,
     }),
+  })
+
+  const containerData = await containerRes.json()
+  if (!containerRes.ok || containerData.error) {
+    throw new Error(
+      `Instagram container creation failed (${containerRes.status}): ${containerData.error?.message || JSON.stringify(containerData)}`
+    )
+  }
+
+  const creationId = containerData.id
+  console.log(`⏳ [Worker] Container created (${creationId}). Waiting for Meta video processing...`)
+
+  // Step 2: Poll container status until FINISHED
+  let finished = false
+  for (let attempt = 1; attempt <= 24; attempt++) {
+    await new Promise((r) => setTimeout(r, 8000))
+    const statusRes = await fetch(
+      `https://graph.facebook.com/v19.0/${creationId}?fields=status_code,status&access_token=${encodeURIComponent(accessToken)}`
+    )
+    const statusData = await statusRes.json()
+    if (statusData.error) {
+      throw new Error(`Instagram status check failed: ${statusData.error.message}`)
+    }
+
+    const code = statusData.status_code
+    if (code === 'FINISHED') {
+      finished = true
+      break
+    }
+    if (code === 'ERROR' || code === 'EXPIRED') {
+      throw new Error(`Instagram media processing failed (${code}): ${statusData.status || 'Unknown error'}`)
+    }
+    console.log(`   [Worker] Processing status (${attempt}/24): ${code || 'IN_PROGRESS'}`)
+  }
+
+  if (!finished) {
+    throw new Error('Instagram media processing timed out after ~3 minutes')
+  }
+
+  // Step 3: Publish the Reel
+  console.log(`🚀 [Worker] Publishing Instagram Reel (${creationId})...`)
+  const publishRes = await fetch(`https://graph.facebook.com/v19.0/${instagramUserId}/media_publish`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      creation_id: creationId,
+      access_token: accessToken,
+    }),
+  })
+
+  const publishData = await publishRes.json()
+  if (!publishRes.ok || publishData.error) {
+    throw new Error(
+      `Instagram Reel publish failed (${publishRes.status}): ${publishData.error?.message || JSON.stringify(publishData)}`
+    )
+  }
+
+  const postId = publishData.id
+  let liveUrl = `https://www.instagram.com/p/${postId}/`
+
+  // Step 4: Try fetching the official permalink
+  try {
+    const permRes = await fetch(
+      `https://graph.facebook.com/v19.0/${postId}?fields=permalink&access_token=${encodeURIComponent(accessToken)}`
+    )
+    if (permRes.ok) {
+      const permData = await permRes.json()
+      if (permData.permalink) {
+        liveUrl = permData.permalink
+      }
+    }
+  } catch {}
+
+  console.log(`🎉 [Worker] Reel successfully published to Instagram! Media ID: ${postId}`)
+  console.log(`🔗 [Worker] Live Link: ${liveUrl}`)
+
+  return { mediaId: postId, liveUrl }
+}
+
+/**
+ * Reports upload completion back to Creator Hub.
+ */
+async function reportUploadComplete(job, videoId, liveLink) {
+  console.log(`📝 [Worker] Reporting upload complete to Creator Hub...`)
+  const payload = {
+    apiKey: API_KEY,
+    automationId: job.automationId,
+    channelId: job.channel.id,
+    campaignId: job.campaign.id,
+    title: job.clip.title,
+    clipFilename: job.clip.filename,
+  }
+
+  if (job.platform === 'instagram') {
+    payload.mediaId = videoId
+    payload.liveUrl = liveLink
+  } else {
+    payload.youtubeVideoId = videoId
+    payload.youtubeLink = liveLink
+  }
+
+  const res = await fetch(`${SERVER_URL}/api/worker/upload-complete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
   })
 
   if (!res.ok) {
@@ -274,7 +385,8 @@ async function pollAndProcess() {
     }
 
     const { job } = data
-    console.log(`\n🎯 [Worker] Received upload job:`)
+    const platform = job.platform || job.channel?.platform || 'youtube'
+    console.log(`\n🎯 [Worker] Received upload job (${platform.toUpperCase()}):`)
     console.log(`   Channel:  ${job.channel.channelName} (${job.channel.channelHandle || job.channel.channelEmail})`)
     console.log(`   Campaign: ${job.campaign.name}`)
     console.log(`   Clip:     ${job.clip.filename}`)
@@ -286,24 +398,39 @@ async function pollAndProcess() {
     const tempFilePath = path.join(tempDir, `upload_${Date.now()}_${path.basename(job.clip.filename)}`)
 
     try {
-      // 1. Download clip stream
-      const fileSize = await downloadClip(job.clip.downloadUrl, tempFilePath)
+      let liveLinkResult = ''
 
-      // 2. Refresh Google Access Token
-      console.log(`🔑 [Worker] Refreshing Google OAuth access token...`)
-      const accessToken = await getGoogleAccessToken(
-        job.channel.clientId,
-        job.channel.clientSecret,
-        job.channel.refreshToken
-      )
+      if (platform === 'instagram') {
+        // Instagram Reels upload uses Meta Graph API with Creator Hub's public video_url
+        const { mediaId, liveUrl } = await uploadReelToInstagram(
+          job.channel.accessToken,
+          job.channel.instagramUserId,
+          job.clip.downloadUrl,
+          job.clip.caption || `${job.clip.title}\n\n${job.clip.description || ''}`
+        )
+        await reportUploadComplete(job, mediaId, liveUrl)
+        liveLinkResult = liveUrl
+      } else {
+        // 1. Download clip stream
+        const fileSize = await downloadClip(job.clip.downloadUrl, tempFilePath)
 
-      // 3. Upload to YouTube from this VPS node's clean IP
-      const { videoId, youtubeLink } = await uploadToYouTube(accessToken, tempFilePath, fileSize, job.clip)
+        // 2. Refresh Google Access Token
+        console.log(`🔑 [Worker] Refreshing Google OAuth access token...`)
+        const accessToken = await getGoogleAccessToken(
+          job.channel.clientId,
+          job.channel.clientSecret,
+          job.channel.refreshToken
+        )
 
-      // 4. Report back to Creator Hub
-      await reportUploadComplete(job, videoId, youtubeLink)
+        // 3. Upload to YouTube from this VPS node's clean IP
+        const { videoId, youtubeLink } = await uploadToYouTube(accessToken, tempFilePath, fileSize, job.clip)
 
-      console.log(`✨ [Worker] Upload complete on @${job.channel.channelHandle || job.channel.channelName}: ${youtubeLink}`)
+        // 4. Report back to Creator Hub
+        await reportUploadComplete(job, videoId, youtubeLink)
+        liveLinkResult = youtubeLink
+      }
+
+      console.log(`✨ [Worker] Upload complete on @${job.channel.channelHandle || job.channel.channelName}: ${liveLinkResult}`)
       console.log(`⏱️ [Worker] Waiting 2 minutes (120s) before uploading to next channel...`)
       await new Promise((r) => setTimeout(r, 120000))
       return true

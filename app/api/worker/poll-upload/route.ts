@@ -4,6 +4,7 @@ import { validateVpsApiKey } from '@/lib/vps-service'
 import { decryptIfPresent } from '@/lib/encryption'
 import { getClipsDir, getSourcesDir } from '@/tools/campaign-processor'
 import { getPakistanTodayStart } from '@/lib/date-utils'
+import { getPlatformGuidelines, normalizePlatform } from '@/lib/platform-config'
 import * as fs from 'fs'
 import * as path from 'path'
 
@@ -348,21 +349,30 @@ export async function GET(req: NextRequest) {
           }
         }
 
+        const channelPlatform = channel.platform || 'youtube'
         const clientId = channel.clientId || ''
         const clientSecret = decryptIfPresent(channel.clientSecretEnc) || ''
         const refreshToken = decryptIfPresent(channel.refreshTokenEnc) || ''
 
-        if (!refreshToken || !clientId || !clientSecret) {
-          console.warn(`[Worker Poll] Channel @${channel.channelHandle} is missing Google credentials.`)
+        const isMissingCreds =
+          channelPlatform === 'instagram'
+            ? !refreshToken
+            : (!refreshToken || !clientId || !clientSecret)
+
+        if (isMissingCreds) {
+          const credErr = channelPlatform === 'instagram'
+            ? 'Missing Meta Long-Lived Access Token'
+            : 'Missing Google OAuth credentials'
+          console.warn(`[Worker Poll] Channel @${channel.channelHandle} is ${credErr}.`)
           const failureItem = {
             id: `fail_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             channelId: channel.id,
-            channelName: channel.channelName || channel.channelHandle || 'YouTube Channel',
+            channelName: channel.channelName || channel.channelHandle || (channelPlatform === 'instagram' ? 'Instagram Page' : 'YouTube Channel'),
             campaign: campaign.name,
             stage: 'Upload Failed',
             videoTitle: 'Credentials Missing',
             youtubeLink: null,
-            error: 'Missing Google OAuth credentials',
+            error: credErr,
             uploadedAt: new Date().toISOString(),
             vpsNode: vps.label,
           }
@@ -494,14 +504,15 @@ export async function GET(req: NextRequest) {
             console.log(`[Worker Poll] 🤖 Metadata missing/incomplete for ${clipFileName}. Generating AI title & description on the fly...`)
           }
           try {
+            const platformGuidelines = getPlatformGuidelines(cfg, normalizePlatform(channelPlatform))
             const { generateBatchMetadataFromGuidelines } = await import('@/tools/ai-clipper')
             const aiBatch = await generateBatchMetadataFromGuidelines(
               1,
               {
                 // DB stores fields as titlesAiGuide / descriptionsAiGuide / onScreenTextAiGuide
-                titlesGuide: cfg.titlesAiGuide || cfg.titlesGuide || '',
-                descriptionsGuide: cfg.descriptionsAiGuide || cfg.descriptionsGuide || '',
-                onScreenGuide: cfg.onScreenTextAiGuide || cfg.onScreenAiGuide || '',
+                titlesGuide: platformGuidelines.titleGuide || cfg.titlesAiGuide || cfg.titlesGuide || '',
+                descriptionsGuide: platformGuidelines.descriptionGuide || cfg.descriptionsAiGuide || cfg.descriptionsGuide || '',
+                onScreenGuide: platformGuidelines.onScreenTextGuide || cfg.onScreenTextAiGuide || cfg.onScreenAiGuide || '',
                 ftcDisclosure: cfg.ftcDisclosure,
                 predefinedDescription: cfg.predefinedDescription,
                 useOnlyPredefinedDescription: cfg.useOnlyPredefinedDescription || cfg.useOnlyPredefinedDesc,
@@ -553,14 +564,21 @@ export async function GET(req: NextRequest) {
         const downloadUrl = `${baseUrl}/api/n8n/video-stream?campaignId=${campaign.id}&file=${encodeURIComponent(clipFileName)}`
         const jobId = `job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
 
+        const platformGuidelines = getPlatformGuidelines(cfg, normalizePlatform(channelPlatform))
+        const instagramUserId = channel.clientId || extra.instagramUserId || channel.channelIdExt || ''
+        const mention = platformGuidelines.mention || ''
+        const caption = mention
+          ? `${title}\n\n${description}\n\n${mention.startsWith('@') ? mention : `@${mention}`}`
+          : `${title}\n\n${description}`
+
         // 🚀 IN-FLIGHT JOB LOCK: Record this channel as in_progress immediately in the automation
         // so no concurrent worker or poll can pick this channel a second time!
         const inProgressItem = {
           id: jobId,
           channelId: channel.id,
-          channelName: channel.channelName || channel.channelHandle || 'YouTube Channel',
+          channelName: channel.channelName || channel.channelHandle || (channelPlatform === 'instagram' ? 'Instagram Page' : 'YouTube Channel'),
           campaign: campaign.name,
-          stage: 'Uploading to YouTube...',
+          stage: channelPlatform === 'instagram' ? 'Uploading Reel to Instagram...' : 'Uploading to YouTube...',
           videoTitle: title,
           clipFilename: clipFileName,
           youtubeLink: null,
@@ -585,24 +603,30 @@ export async function GET(req: NextRequest) {
           job: {
             jobId,
             automationId: automation.id,
+            platform: channelPlatform,
             channel: {
               id: channel.id,
-              channelName: channel.channelName || channel.channelHandle || 'YouTube Channel',
+              platform: channelPlatform,
+              channelName: channel.channelName || channel.channelHandle || (channelPlatform === 'instagram' ? 'Instagram Page' : 'YouTube Channel'),
               channelHandle: channel.channelHandle,
               channelEmail: channel.channelEmail,
               clientId,
               clientSecret,
               refreshToken,
+              accessToken: refreshToken,
+              instagramUserId,
             },
             campaign: {
               id: campaign.id,
               name: campaign.name,
               niche: cfg.niche || 'General',
+              mention,
             },
             clip: {
               filename: clipFileName,
               downloadUrl,
               title,
+              caption,
               description,
               tags,
             },

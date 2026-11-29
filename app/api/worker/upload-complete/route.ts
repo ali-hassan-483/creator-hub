@@ -14,7 +14,18 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
-    const { apiKey, channelId, campaignId, youtubeVideoId, youtubeLink, title, clipFilename, automationId } = body
+    const {
+      apiKey,
+      channelId,
+      campaignId,
+      youtubeVideoId,
+      youtubeLink,
+      mediaId,
+      liveUrl,
+      title,
+      clipFilename,
+      automationId
+    } = body
 
     if (!apiKey) {
       return NextResponse.json({ error: 'Missing apiKey' }, { status: 401 })
@@ -25,8 +36,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid or unregistered VPS API Key' }, { status: 403 })
     }
 
-    if (!channelId || !youtubeVideoId) {
-      return NextResponse.json({ error: 'channelId and youtubeVideoId are required' }, { status: 400 })
+    const effectiveVideoId = youtubeVideoId || mediaId
+    const effectiveLiveLink = youtubeLink || liveUrl
+
+    if (!channelId || !effectiveVideoId) {
+      return NextResponse.json({ error: 'channelId and video/media ID are required' }, { status: 400 })
     }
 
     // Verify channel
@@ -67,26 +81,29 @@ export async function POST(req: NextRequest) {
       const videoUploads = opts.mockVideoUploads || []
       const whopSubmissions = opts.mockWhopSubmissions || []
 
+      const isInstagram = channel.platform === 'instagram'
       const uploadItem = {
         id: `upl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         channelId: channel.id,
-        channelName: channel.channelName || channel.channelHandle || 'YouTube Channel',
+        channelName: channel.channelName || channel.channelHandle || (isInstagram ? 'Instagram Page' : 'YouTube Channel'),
         campaign: campaignId || 'Active Campaign',
-        stage: 'Video Uploaded',
-        videoTitle: title || 'Uploaded Short',
-        youtubeLink,
+        stage: isInstagram ? 'Reel Uploaded' : 'Video Uploaded',
+        videoTitle: title || (isInstagram ? 'Uploaded Reel' : 'Uploaded Short'),
+        youtubeLink: effectiveLiveLink,
         uploadedAt: now.toISOString(),
         vpsNode: vps.label,
+        platform: channel.platform || 'youtube',
       }
 
       const whopItem = {
         id: `whop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        videoTitle: title || 'Uploaded Short',
-        youtubeLink,
+        videoTitle: title || (isInstagram ? 'Uploaded Reel' : 'Uploaded Short'),
+        youtubeLink: effectiveLiveLink,
         queuedAt: now.toISOString(),
         timeTaken: null,
         status: 'pending',
         whopEmail,
+        platform: channel.platform || 'youtube',
       }
 
       // Remove in_progress item for this channel
@@ -115,14 +132,16 @@ export async function POST(req: NextRequest) {
       where: {
         channelId_videoIdExt: {
           channelId,
-          videoIdExt: youtubeVideoId,
+          videoIdExt: effectiveVideoId,
         },
       },
       update: {
-        title: title || 'Uploaded Short',
+        title: title || (channel.platform === 'instagram' ? 'Uploaded Reel' : 'Uploaded Short'),
         lastFetchedAt: new Date(),
         extraData: {
-          youtubeLink,
+          youtubeLink: effectiveLiveLink,
+          liveUrl: effectiveLiveLink,
+          platform: channel.platform || 'youtube',
           campaignId,
           uploadedViaVps: vps.label,
           vpsId: vps.id,
@@ -131,12 +150,14 @@ export async function POST(req: NextRequest) {
       },
       create: {
         channelId,
-        videoIdExt: youtubeVideoId,
-        title: title || 'Uploaded Short',
+        videoIdExt: effectiveVideoId,
+        title: title || (channel.platform === 'instagram' ? 'Uploaded Reel' : 'Uploaded Short'),
         viewCount: BigInt(0),
         publishedAt: new Date(),
         extraData: {
-          youtubeLink,
+          youtubeLink: effectiveLiveLink,
+          liveUrl: effectiveLiveLink,
+          platform: channel.platform || 'youtube',
           campaignId,
           uploadedViaVps: vps.label,
           vpsId: vps.id,
