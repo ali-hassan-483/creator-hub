@@ -6,8 +6,10 @@ export default async function UserDashboardPage() {
   const session = await requireUser()
   const userId = session.user.id
 
-  const [channels, runningAutos, scheduledAutos, pendingTasks, earnings] = await Promise.all([
+  const [channels, ytChannels, igPages, runningAutos, scheduledAutos, pendingTasks, earnings] = await Promise.all([
     prisma.channel.count({ where: { userId, removedAt: null, status: 'active' } }),
+    prisma.channel.count({ where: { userId, removedAt: null, status: 'active', platform: { not: 'instagram' } } }),
+    prisma.channel.count({ where: { userId, removedAt: null, status: 'active', platform: 'instagram' } }),
     prisma.automation.count({ where: { userId, status: 'running' } }),
     prisma.scheduledAutomation.count({ where: { userId, status: 'active' } }),
     prisma.pendingTask.count({
@@ -24,7 +26,12 @@ export default async function UserDashboardPage() {
   ])
 
   const stats = [
-    { label: 'Channels', value: channels, icon: <Tv size={20} className="text-sky-500" /> },
+    {
+      label: 'Channels & Pages',
+      value: channels,
+      sub: `${ytChannels} YouTube · ${igPages} Instagram`,
+      icon: <Tv size={20} className="text-sky-500" />,
+    },
     { label: 'Running Automations', value: runningAutos, icon: <Zap size={20} className="text-amber-500" /> },
     { label: 'Scheduled', value: scheduledAutos, icon: <Clock size={20} className="text-orange-500" /> },
     { label: 'Pending Tasks', value: pendingTasks, icon: <ClipboardList size={20} className="text-purple-500" /> },
@@ -75,7 +82,12 @@ export default async function UserDashboardPage() {
               <span className="text-xs font-semibold text-[#6c7a9c] dark:text-[#94a3b8]">{stat.label}</span>
               <div className="p-2 rounded-xl neu-button">{stat.icon}</div>
             </div>
-            <p className="text-2xl font-extrabold text-[#2b3345] dark:text-[#e2e8f0]">{stat.value}</p>
+            <div>
+              <p className="text-2xl font-extrabold text-[#2b3345] dark:text-[#e2e8f0]">{stat.value}</p>
+              {'sub' in stat && stat.sub && (
+                <p className="text-[11px] font-medium text-[#6c7a9c] dark:text-[#94a3b8] mt-1">{stat.sub}</p>
+              )}
+            </div>
           </div>
         ))}
       </div>

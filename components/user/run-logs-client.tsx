@@ -19,6 +19,7 @@ import {
   CheckCircle2,
   Loader2,
   Youtube,
+  Instagram,
   Download,
   Timer,
   FlaskConical,
@@ -33,6 +34,7 @@ interface VideoUpload {
   id: string
   channelId?: string
   channelName: string
+  platform?: string
   campaign: string
   stage: string
   videoTitle: string
@@ -47,6 +49,7 @@ interface WhopSubmission {
   id: string
   videoTitle: string
   youtubeLink: string | null
+  platform?: string
   queuedAt: string
   timeTaken: number | null // minutes
   status: 'pending' | 'in_progress' | 'submitted' | 'failed'
@@ -62,6 +65,7 @@ interface ChannelRef {
   handle: string
   email: string
   whopEmail: string
+  platform?: string
 }
 
 interface RunLogRow {
@@ -328,7 +332,7 @@ function DetailsModal({
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-[var(--border)]">
-                      {['#', 'Channel', 'Campaign', 'Stage', 'Video Title', 'YouTube Link'].map(
+                      {['#', 'Channel / Page', 'Campaign', 'Stage', 'Title', 'Live Link'].map(
                         (h) => (
                           <th
                             key={h}
@@ -374,7 +378,7 @@ function DetailsModal({
                               className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
                                 isInProgress
                                   ? 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400'
-                                  : upload.stage === 'Video Uploaded'
+                                  : upload.stage === 'Video Uploaded' || upload.stage === 'Reel Uploaded'
                                   ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400'
                                   : isFailed
                                   ? 'bg-rose-100 dark:bg-rose-900/30 text-rose-700 dark:text-rose-400'
@@ -408,7 +412,11 @@ function DetailsModal({
                                   rel="noopener noreferrer"
                                   className="inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline font-medium"
                                 >
-                                  <Youtube className="w-3.5 h-3.5" />
+                                  {(upload.platform === 'instagram' || upload.youtubeLink?.includes('instagram.com')) ? (
+                                    <Instagram className="w-3.5 h-3.5 text-pink-500" />
+                                  ) : (
+                                    <Youtube className="w-3.5 h-3.5 text-red-500" />
+                                  )}
                                   Watch
                                   <ExternalLink className="w-2.5 h-2.5" />
                                 </a>
@@ -453,7 +461,7 @@ function DetailsModal({
                         {[
                           'Title',
                           'Whop Email',
-                          'YouTube Link',
+                          'Live Link',
                           'Queued At',
                           'Time Left (30m Max)',
                           'Time Taken',
@@ -501,7 +509,11 @@ function DetailsModal({
                                   rel="noopener noreferrer"
                                   className="inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline font-medium"
                                 >
-                                  <Youtube className="w-3.5 h-3.5" />
+                                  {(sub.platform === 'instagram' || sub.youtubeLink?.includes('instagram.com')) ? (
+                                    <Instagram className="w-3.5 h-3.5 text-pink-500" />
+                                  ) : (
+                                    <Youtube className="w-3.5 h-3.5 text-red-500" />
+                                  )}
                                   Link
                                   <ExternalLink className="w-2.5 h-2.5" />
                                 </a>
@@ -894,7 +906,11 @@ function ChannelPills({ channels }: { channels: ChannelRef[] }) {
           key={ch.id}
           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium neu-pressed text-[var(--text-primary)]"
         >
-          <Youtube className="w-3 h-3 text-red-500" />
+          {ch.platform === 'instagram' ? (
+            <Instagram className="w-3 h-3 text-pink-500" />
+          ) : (
+            <Youtube className="w-3 h-3 text-red-500" />
+          )}
           {ch.handle || ch.name}
         </span>
       ))}

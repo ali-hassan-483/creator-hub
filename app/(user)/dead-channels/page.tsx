@@ -36,10 +36,11 @@ export default async function DeadChannelsPage() {
     const isDead = (hasEnoughVideos && viewCounts.reduce((a, b) => a + b, 0) < 100) || extra.isDead === true
 
     if (isDead) {
+      const isIg = ch.platform === 'instagram'
       initialDeadChannels.push({
         id: ch.id,
-        channelName: ch.channelName || 'YouTube Channel',
-        channelHandle: ch.channelHandle || '@channel',
+        channelName: ch.channelName || (isIg ? 'Instagram Page' : 'YouTube Channel'),
+        channelHandle: ch.channelHandle || (isIg ? '@page' : '@channel'),
         channelIdExt: ch.channelIdExt,
         channelEmail: ch.channelEmail || '',
         whopEmail: ch.whopEmail || '',
@@ -54,10 +55,10 @@ export default async function DeadChannelsPage() {
           const vExtra = (v.extraData as Record<string, any>) || {}
           return {
             videoIdExt: v.videoIdExt,
-            title: v.title || 'Untitled Video',
+            title: v.title || (isIg ? 'Untitled Reel' : 'Untitled Video'),
             viewCount: Number(v.viewCount),
             likes: vExtra.likes || 0,
-            thumbnail: vExtra.thumbnail || `https://i.ytimg.com/vi/${v.videoIdExt}/mqdefault.jpg`,
+            thumbnail: vExtra.thumbnail || (isIg ? '' : `https://i.ytimg.com/vi/${v.videoIdExt}/mqdefault.jpg`),
             publishedAt: v.publishedAt ? v.publishedAt.toISOString() : new Date().toISOString(),
           }
         }),
