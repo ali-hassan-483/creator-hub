@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   Loader2,
   Youtube,
+  Instagram,
   Filter
 } from 'lucide-react'
 
@@ -31,6 +32,7 @@ interface ChannelAnalyticsRow {
   channelName: string
   channelHandle: string
   niche: string
+  platform?: string
   videos: (VideoStatSlot | null)[]
   totalViews: number
   totalLikes: number
@@ -58,6 +60,7 @@ function formatDatetime(iso: string): string {
 }
 
 export default function AnalyticsClient() {
+  const [activePlatform, setActivePlatform] = useState<'youtube' | 'instagram'>('youtube')
   const [rows, setRows] = useState<ChannelAnalyticsRow[]>([])
   const [niches, setNiches] = useState<string[]>([])
   const [selectedNiches, setSelectedNiches] = useState<string[]>([])
@@ -101,6 +104,7 @@ export default function AnalyticsClient() {
     setLoading(true)
     try {
       const params = new URLSearchParams()
+      params.set('platform', activePlatform)
       if (search.trim()) params.set('search', search.trim())
       if (appliedMinViews > 0) params.set('minViews', String(appliedMinViews))
 
@@ -119,7 +123,7 @@ export default function AnalyticsClient() {
     } finally {
       setLoading(false)
     }
-  }, [search, appliedMinViews])
+  }, [search, appliedMinViews, activePlatform])
 
   useEffect(() => {
     fetchAnalytics()
@@ -224,9 +228,11 @@ export default function AnalyticsClient() {
       {/* Top Header */}
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
-          <h1 className="text-2xl font-bold text-[var(--text-primary)]">YouTube Channel Analytics</h1>
+          <h1 className="text-2xl font-bold text-[var(--text-primary)]">
+            {activePlatform === 'instagram' ? 'Instagram Page & Reel Analytics' : 'YouTube Channel Analytics'}
+          </h1>
           <p className="text-sm text-[var(--text-muted)] mt-1">
-            Real-time multi-channel video tracking &bull; Auto-synced every 6 hours
+            Real-time multi-account tracking &bull; Auto-synced every 6 hours
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -245,6 +251,35 @@ export default function AnalyticsClient() {
             Refresh Now
           </button>
         </div>
+      </div>
+
+      {/* Platform Switcher Tabs */}
+      <div className="flex items-center gap-2 border-b border-border pb-1">
+        <button
+          type="button"
+          onClick={() => setActivePlatform('youtube')}
+          className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-all ${
+            activePlatform === 'youtube'
+              ? 'border-red-600 text-red-600 dark:border-red-400 dark:text-red-400 font-bold'
+              : 'border-transparent text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Youtube size={16} />
+          <span>YouTube Channels</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActivePlatform('instagram')}
+          className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-all ${
+            activePlatform === 'instagram'
+              ? 'border-fuchsia-600 text-fuchsia-600 dark:border-fuchsia-400 dark:text-fuchsia-400 font-bold'
+              : 'border-transparent text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Instagram size={16} />
+          <span>Instagram Pages</span>
+        </button>
       </div>
 
       {/* Filter Toolbar */}
@@ -318,9 +353,13 @@ export default function AnalyticsClient() {
               <BarChart2 className="w-8 h-8 text-[var(--text-muted)]" />
             </div>
             <div className="text-center">
-              <p className="text-[var(--text-primary)] font-semibold">No Channel Data</p>
+              <p className="text-[var(--text-primary)] font-semibold">
+                {activePlatform === 'instagram' ? 'No Instagram Page Data' : 'No Channel Data'}
+              </p>
               <p className="text-sm text-[var(--text-muted)] mt-1">
-                Add channels and run video clipping to view video metrics here.
+                {activePlatform === 'instagram'
+                  ? 'Connect Instagram pages and run automations to view reel metrics here.'
+                  : 'Add channels and run video clipping to view video metrics here.'}
               </p>
             </div>
           </div>
@@ -330,7 +369,7 @@ export default function AnalyticsClient() {
               <thead>
                 <tr className="border-b border-[var(--border)]">
                   <th className="text-left font-semibold text-[var(--text-muted)] px-4 py-3.5 whitespace-nowrap">
-                    Channel Name
+                    {activePlatform === 'instagram' ? 'Page Name & Handle' : 'Channel Name & Handle'}
                   </th>
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => {
                     const isSorted = sortIndex === num - 1
@@ -344,7 +383,7 @@ export default function AnalyticsClient() {
                         title={`Click to sort channels top-to-bottom by Video #${num} views`}
                       >
                         <div className="inline-flex items-center justify-center gap-1">
-                          <span>Video #{num}</span>
+                          <span>{activePlatform === 'instagram' ? `Reel #${num}` : `Video #${num}`}</span>
                           {isSorted && (
                             <span className="text-[10px] font-bold">{sortAsc ? '▲' : '▼'}</span>
                           )}
@@ -383,10 +422,23 @@ export default function AnalyticsClient() {
                     key={row.id}
                     className="border-b border-[var(--border)]/50 hover:bg-[var(--accent)]/5 transition-colors"
                   >
-                    {/* Channel Name */}
+                    {/* Channel / Page Name */}
                     <td className="px-4 py-3 whitespace-nowrap font-medium text-[var(--text-primary)]">
-                      <div className="font-semibold">{row.channelName}</div>
-                      <div className="text-[10px] text-[var(--text-muted)]">{row.channelHandle}</div>
+                      <div className="flex items-center gap-2">
+                        <div
+                          className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
+                            row.platform === 'instagram'
+                              ? 'bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-400'
+                              : 'bg-red-500/10 text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {row.platform === 'instagram' ? <Instagram size={13} /> : <Youtube size={13} />}
+                        </div>
+                        <div>
+                          <div className="font-semibold">{row.channelName}</div>
+                          <div className="text-[10px] text-[var(--text-muted)] font-mono">{row.channelHandle}</div>
+                        </div>
+                      </div>
                     </td>
 
                     {/* Video #1 to Video #10 slots */}
@@ -394,7 +446,11 @@ export default function AnalyticsClient() {
                       <td key={idx} className="px-1.5 py-3 text-center whitespace-nowrap">
                         {vid ? (
                           <a
-                            href={`https://youtube.com/watch?v=${vid.videoIdExt}`}
+                            href={
+                              row.platform === 'instagram'
+                                ? (vid.videoIdExt.startsWith('http') ? vid.videoIdExt : `https://instagram.com/reel/${vid.videoIdExt}/`)
+                                : `https://youtube.com/watch?v=${vid.videoIdExt}`
+                            }
                             target="_blank"
                             rel="noreferrer"
                             title={`${vid.title} (${vid.views.toLocaleString()} views)`}

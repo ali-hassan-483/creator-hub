@@ -12,6 +12,7 @@ import {
   Send,
   Loader2,
   Youtube,
+  Instagram,
   XCircle,
   Filter,
   RefreshCw,
@@ -36,6 +37,7 @@ interface PendingTaskItem {
   channelName: string
   channelEmail: string
   whopEmail: string
+  platform?: string
   videoId: string
   videoTitle: string
   viewCount: number
@@ -59,6 +61,7 @@ const STAGES = [
 ]
 
 export default function PendingTasksClient() {
+  const [activePlatform, setActivePlatform] = useState<'youtube' | 'instagram'>('youtube')
   const [campaigns, setCampaigns] = useState<CampaignOption[]>([])
   const [tasks, setTasks] = useState<PendingTaskItem[]>([])
   const [selectedCampaign, setSelectedCampaign] = useState<string>('all')
@@ -227,12 +230,17 @@ export default function PendingTasksClient() {
     }
   }
 
-  // Summary Metrics
-  const totalApproved = tasks.filter((t) => t.status === 'approved').length
-  const totalEarned = tasks
+  // Platform Filtering
+  const youtubeTasksCount = tasks.filter((t) => (t.platform || 'youtube') === 'youtube').length
+  const instagramTasksCount = tasks.filter((t) => t.platform === 'instagram').length
+  const displayedTasks = tasks.filter((t) => (t.platform || 'youtube') === activePlatform)
+
+  // Summary Metrics based on active platform
+  const totalApproved = displayedTasks.filter((t) => t.status === 'approved').length
+  const totalEarned = displayedTasks
     .filter((t) => t.status === 'approved')
     .reduce((acc, t) => acc + (t.earningAmount || 0), 0)
-  const totalPending = tasks.filter((t) => t.status !== 'approved' && t.status !== 'rejected').length
+  const totalPending = displayedTasks.filter((t) => t.status !== 'approved' && t.status !== 'rejected').length
 
   const formatVideoDate = (iso?: string | null) => {
     if (!iso) return 'Recent'
@@ -258,7 +266,7 @@ export default function PendingTasksClient() {
         <div>
           <h1 className="text-2xl font-bold text-[var(--text-primary)]">Pending Tasks</h1>
           <p className="text-sm text-[var(--text-muted)] mt-1">
-            Videos meeting campaign view thresholds. Review proof, approve payouts, and manage earnings.
+            Videos & Reels meeting campaign view thresholds. Review proof, approve payouts, and manage earnings.
           </p>
         </div>
         <button
@@ -271,15 +279,50 @@ export default function PendingTasksClient() {
         </button>
       </div>
 
+      {/* Platform Switcher Tabs */}
+      <div className="flex items-center gap-2 border-b border-border pb-1">
+        <button
+          type="button"
+          onClick={() => setActivePlatform('youtube')}
+          className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-all ${
+            activePlatform === 'youtube'
+              ? 'border-red-600 text-red-600 dark:border-red-400 dark:text-red-400 font-bold'
+              : 'border-transparent text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Youtube size={16} />
+          <span>YouTube Tasks</span>
+          <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-red-500/10 text-red-600 dark:text-red-400 font-bold">
+            {youtubeTasksCount}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActivePlatform('instagram')}
+          className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-all ${
+            activePlatform === 'instagram'
+              ? 'border-fuchsia-600 text-fuchsia-600 dark:border-fuchsia-400 dark:text-fuchsia-400 font-bold'
+              : 'border-transparent text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Instagram size={16} />
+          <span>Instagram Tasks</span>
+          <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-400 font-bold">
+            {instagramTasksCount}
+          </span>
+        </button>
+      </div>
+
       {/* Summary Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="neu-flat rounded-2xl p-4 flex items-center justify-between">
           <div>
             <span className="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider block">
-              Qualifying Videos
+              Qualifying Items
             </span>
             <span className="text-2xl font-bold text-[var(--text-primary)] mt-1 block">
-              {tasks.length}
+              {displayedTasks.length}
             </span>
           </div>
           <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-600 dark:text-purple-400 flex items-center justify-center font-bold">
@@ -352,7 +395,7 @@ export default function PendingTasksClient() {
         </div>
 
         <div className="ml-auto text-xs text-[var(--text-muted)]">
-          Showing <span className="font-bold text-[var(--accent)]">{tasks.length}</span> videos
+          Showing <span className="font-bold text-[var(--accent)]">{displayedTasks.length}</span> items
         </div>
       </div>
 
@@ -362,15 +405,15 @@ export default function PendingTasksClient() {
           <div className="flex items-center justify-center py-20">
             <Loader2 className="w-8 h-8 animate-spin text-[var(--accent)]" />
           </div>
-        ) : tasks.length === 0 ? (
+        ) : displayedTasks.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 gap-4">
             <div className="neu-pressed w-16 h-16 rounded-2xl flex items-center justify-center">
               <ClipboardList className="w-8 h-8 text-[var(--text-muted)]" />
             </div>
             <div className="text-center">
-              <p className="text-[var(--text-primary)] font-semibold">No Videos In This Filter</p>
+              <p className="text-[var(--text-primary)] font-semibold">No Videos or Reels In This Filter</p>
               <p className="text-sm text-[var(--text-muted)] mt-1">
-                Videos meeting campaign view thresholds will appear here automatically.
+                Items meeting campaign view thresholds will appear here automatically.
               </p>
             </div>
           </div>
@@ -380,7 +423,7 @@ export default function PendingTasksClient() {
               <thead>
                 <tr className="border-b border-[var(--border)] bg-muted/30">
                   <th className="text-left font-semibold text-[var(--text-muted)] px-4 py-3.5 whitespace-nowrap">
-                    Video & Channel
+                    {activePlatform === 'instagram' ? 'Reel & Account' : 'Video & Channel'}
                   </th>
                   <th className="text-left font-semibold text-[var(--text-muted)] px-3 py-3.5 whitespace-nowrap">
                     Uploaded Date
@@ -392,7 +435,7 @@ export default function PendingTasksClient() {
                     Views at Trigger
                   </th>
                   <th className="text-center font-semibold text-[var(--text-muted)] px-3 py-3.5 whitespace-nowrap">
-                    YouTube Mentioned
+                    {activePlatform === 'instagram' ? 'Mention Verified' : 'YouTube Mentioned'}
                   </th>
                   <th className="text-center font-semibold text-[var(--text-muted)] px-3 py-3.5 whitespace-nowrap">
                     Stage Status
@@ -403,8 +446,12 @@ export default function PendingTasksClient() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border)]/40">
-                {tasks.map((task) => {
-                  const ytUrl = task.videoId ? `https://youtube.com/watch?v=${task.videoId}` : null
+                {displayedTasks.map((task) => {
+                  const mediaUrl = task.videoId
+                    ? (task.platform === 'instagram'
+                        ? (task.videoId.startsWith('http') ? task.videoId : `https://instagram.com/reel/${task.videoId}/`)
+                        : `https://youtube.com/watch?v=${task.videoId}`)
+                    : null
                   const isMentioned = Boolean(task.requirementsData?.ytMentioned)
 
                   return (
@@ -419,21 +466,25 @@ export default function PendingTasksClient() {
                         </div>
                         <div className="flex items-center gap-2 mt-1">
                           <span className="text-xs text-[var(--text-primary)] font-semibold">{task.channelName}</span>
-                          {ytUrl && (
+                          {mediaUrl && (
                             <div className="flex items-center gap-1">
                               <a
-                                href={ytUrl}
+                                href={mediaUrl}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="inline-flex items-center gap-1 text-[11px] text-[var(--accent)] hover:underline font-medium"
                               >
-                                <Youtube className="w-3.5 h-3.5 text-red-500" />
-                                Watch
+                                {task.platform === 'instagram' ? (
+                                  <Instagram className="w-3.5 h-3.5 text-fuchsia-500" />
+                                ) : (
+                                  <Youtube className="w-3.5 h-3.5 text-red-500" />
+                                )}
+                                <span>{task.platform === 'instagram' ? 'View Reel' : 'Watch'}</span>
                               </a>
                               <button
-                                onClick={() => handleCopy(task.id, ytUrl)}
+                                onClick={() => handleCopy(task.id, mediaUrl)}
                                 className="text-[var(--text-muted)] hover:text-[var(--accent)] p-0.5 rounded"
-                                title="Copy YouTube link"
+                                title="Copy link"
                               >
                                 {copiedId === task.id ? (
                                   <Check className="w-3.5 h-3.5 text-emerald-500" />

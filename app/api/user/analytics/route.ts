@@ -15,6 +15,7 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url)
   const niche = searchParams.get('niche') || 'all'
+  const platform = searchParams.get('platform') || 'all'
   const search = (searchParams.get('search') || '').trim().toLowerCase()
   const minViews = parseInt(searchParams.get('minViews') || '0', 10)
 
@@ -22,6 +23,9 @@ export async function GET(req: NextRequest) {
     const whereChannel: any = { userId, removedAt: null }
     if (niche !== 'all') {
       whereChannel.niche = niche
+    }
+    if (platform !== 'all') {
+      whereChannel.platform = platform
     }
 
     let channels = await prisma.channel.findMany({
@@ -35,9 +39,9 @@ export async function GET(req: NextRequest) {
       },
     })
 
-    // If channels exist but no videoAnalytics recorded yet, auto-sync initial batch
+    // If channels exist but no videoAnalytics recorded yet and it's YouTube, auto-sync initial batch
     const totalExistingVideos = channels.reduce((acc, c) => acc + c.videoAnalytics.length, 0)
-    if (channels.length > 0 && totalExistingVideos === 0) {
+    if (channels.length > 0 && totalExistingVideos === 0 && platform !== 'instagram') {
       await syncUserYouTubeAnalytics(userId)
       channels = await prisma.channel.findMany({
         where: whereChannel,
@@ -92,9 +96,10 @@ export async function GET(req: NextRequest) {
 
         return {
           id: ch.id,
-          channelName: ch.channelName || ch.channelHandle || 'Channel',
+          channelName: ch.channelName || ch.channelHandle || (ch.platform === 'instagram' ? 'Instagram Page' : 'YouTube Channel'),
           channelHandle: ch.channelHandle || '',
           niche: ch.niche || 'General',
+          platform: ch.platform || 'youtube',
           videos: paddedVideos,
           totalViews,
           totalLikes,
