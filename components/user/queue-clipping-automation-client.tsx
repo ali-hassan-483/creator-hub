@@ -5,14 +5,20 @@ import { MultiSelectDropdown } from './multi-select-dropdown'
 import {
   Zap, Calendar, Clock, CheckSquare, Square,
   Filter, AlertCircle, CheckCircle2, Trash2,
-  X, RefreshCw, ChevronDown, Sparkles
+  X, RefreshCw, ChevronDown, Sparkles, Tv, Instagram
 } from 'lucide-react'
+import {
+  Platform,
+  isCampaignSupportedForPlatform,
+  getPlatformGuidelines,
+} from '@/lib/platform-config'
 
 interface ChannelAccount {
   id: string
   name: string
   handle: string
   niche: string
+  platform?: string
   email: string
   whopEmail: string
   hasWhopCookies?: boolean
@@ -41,6 +47,9 @@ export default function QueueClippingAutomationClient() {
   const [channels, setChannels] = useState<ChannelAccount[]>([])
   const [campaigns, setCampaigns] = useState<CampaignOption[]>([])
   const [schedules, setSchedules] = useState<ScheduleItem[]>([])
+
+  // Platform switcher state
+  const [activePlatform, setActivePlatform] = useState<Platform>('youtube')
 
   // Filter States
   const [selectedNiches, setSelectedNiches] = useState<string[]>([])
@@ -100,13 +109,26 @@ export default function QueueClippingAutomationClient() {
     setTimeout(() => setStatusMsg(null), 5000)
   }
 
-  // Filter options derived from channel accounts
-  const niches = Array.from(new Set(channels.map((c) => c.niche).filter(Boolean))) as string[]
-  const emails = Array.from(new Set(channels.map((c) => c.email).filter(Boolean))) as string[]
-  const whopEmails = Array.from(new Set(channels.map((c) => c.whopEmail).filter(Boolean))) as string[]
+  // Channels filtered for active platform
+  const platformChannels = channels.filter(
+    (c) => (c.platform || 'youtube') === activePlatform
+  )
+
+  // Campaigns supported on the active platform
+  const eligibleCampaigns = campaigns.filter((camp) =>
+    isCampaignSupportedForPlatform(camp.config, activePlatform)
+  )
+
+  const youtubeChannelsCount = channels.filter((c) => (c.platform || 'youtube') === 'youtube').length
+  const instagramPagesCount = channels.filter((c) => c.platform === 'instagram').length
+
+  // Filter options derived from channel accounts of active platform
+  const niches = Array.from(new Set(platformChannels.map((c) => c.niche).filter(Boolean))) as string[]
+  const emails = Array.from(new Set(platformChannels.map((c) => c.email).filter(Boolean))) as string[]
+  const whopEmails = Array.from(new Set(platformChannels.map((c) => c.whopEmail).filter(Boolean))) as string[]
 
   // Filtered channels list
-  const filteredChannels = channels.filter((c) => {
+  const filteredChannels = platformChannels.filter((c) => {
     const matchesNiche = selectedNiches.length === 0 || (c.niche && selectedNiches.includes(c.niche))
     const matchesEmail = selectedEmails.length === 0 || (c.email && selectedEmails.includes(c.email))
     const matchesWhopEmail = selectedWhopEmails.length === 0 || (c.whopEmail && selectedWhopEmails.includes(c.whopEmail))
@@ -293,6 +315,49 @@ export default function QueueClippingAutomationClient() {
         </div>
       )}
 
+      {/* Platform Switcher Tabs */}
+      <div className="flex items-center gap-2 border-b border-border pb-1">
+        <button
+          type="button"
+          onClick={() => {
+            setActivePlatform('youtube')
+            setSelectedChannelIds([])
+            setSelectedCampaignId('')
+          }}
+          className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-all ${
+            activePlatform === 'youtube'
+              ? 'border-red-600 text-red-600 dark:border-red-400 dark:text-red-400 font-bold'
+              : 'border-transparent text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Tv size={16} />
+          <span>YouTube Automations</span>
+          <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-red-500/10 text-red-600 dark:text-red-400 font-bold">
+            {youtubeChannelsCount}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActivePlatform('instagram')
+            setSelectedChannelIds([])
+            setSelectedCampaignId('')
+          }}
+          className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-all ${
+            activePlatform === 'instagram'
+              ? 'border-fuchsia-600 text-fuchsia-600 dark:border-fuchsia-400 dark:text-fuchsia-400 font-bold'
+              : 'border-transparent text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Instagram size={16} />
+          <span>Instagram Automations</span>
+          <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-400 font-bold">
+            {instagramPagesCount}
+          </span>
+        </button>
+      </div>
+
       {/* ── 2 COLUMN LAYOUT: Form on Left, Active Schedules on Right (Screenshot 1) ── */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Execute Clipping Cycle */}
@@ -309,7 +374,7 @@ export default function QueueClippingAutomationClient() {
           {/* Channel Select Header */}
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#495470] dark:text-[#cbd5e1]">
-              Select Target Channel Accounts{' '}
+              {activePlatform === 'instagram' ? 'Select Target Instagram Pages' : 'Select Target Channel Accounts'}{' '}
               <span className="text-purple-600 dark:text-purple-400 font-bold">
                 ({selectedChannelIds.length} selected)
               </span>
@@ -371,7 +436,7 @@ export default function QueueClippingAutomationClient() {
           <div className="neu-pressed rounded-2xl p-3 max-h-56 overflow-y-auto space-y-2 text-xs">
             {filteredChannels.length === 0 ? (
               <p className="text-[11px] text-muted-foreground text-center py-6">
-                No channel accounts match the selected filters.
+                No {activePlatform === 'instagram' ? 'Instagram pages' : 'channel accounts'} match the selected filters.
               </p>
             ) : (
               filteredChannels.map((ch) => {
@@ -391,6 +456,16 @@ export default function QueueClippingAutomationClient() {
                     />
                     <div className="leading-tight flex-1 text-[11px] font-mono text-[#495470] dark:text-[#cbd5e1]">
                       <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-bold ${
+                            ch.platform === 'instagram'
+                              ? 'bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-400'
+                              : 'bg-red-500/10 text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {ch.platform === 'instagram' ? <Instagram size={10} /> : <Tv size={10} />}
+                          {ch.platform === 'instagram' ? 'IG' : 'YT'}
+                        </span>
                         <span className="font-bold text-[#2b3345] dark:text-[#f1f5f9]">
                           {ch.handle || ch.name}
                         </span>
@@ -433,21 +508,49 @@ export default function QueueClippingAutomationClient() {
 
           {/* Select Campaign Dropdown */}
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-[#495470] dark:text-[#cbd5e1] block">
-              Select Campaign to Process
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold text-[#495470] dark:text-[#cbd5e1] block">
+                Select Campaign to Process ({activePlatform === 'instagram' ? 'Instagram' : 'YouTube'})
+              </label>
+              <span className="text-[10px] text-muted-foreground font-mono">
+                {eligibleCampaigns.length} eligible
+              </span>
+            </div>
             <select
               value={selectedCampaignId}
               onChange={(e) => setSelectedCampaignId(e.target.value)}
               className="neu-pressed w-full rounded-xl px-3 py-2.5 text-xs text-foreground cursor-pointer font-medium"
             >
-              <option value="">-- Select a Campaign --</option>
-              {campaigns.map((camp) => (
+              <option value="">-- Select a Campaign ({activePlatform === 'instagram' ? 'Instagram' : 'YouTube'}) --</option>
+              {eligibleCampaigns.map((camp) => (
                 <option key={camp.id} value={camp.id}>
                   {camp.name}
                 </option>
               ))}
             </select>
+            {selectedCampaignId && (() => {
+              const camp = campaigns.find((c) => c.id === selectedCampaignId)
+              if (!camp) return null
+              const guidelines = getPlatformGuidelines(camp.config, activePlatform)
+              return (
+                <div className="p-2.5 rounded-xl bg-purple-500/5 border border-purple-500/20 text-xs space-y-1 mt-1.5 animate-in fade-in duration-200">
+                  <div className="flex items-center justify-between font-semibold text-purple-600 dark:text-purple-400 text-[11px]">
+                    <span>Guidelines: {activePlatform === 'instagram' ? 'Instagram' : 'YouTube'}</span>
+                    {guidelines.cpm ? <span>CPM: ${guidelines.cpm}</span> : null}
+                  </div>
+                  {guidelines.mention && (
+                    <p className="text-[11px] text-muted-foreground font-mono">
+                      Target Mention: <span className="font-bold text-foreground">{guidelines.mention}</span>
+                    </p>
+                  )}
+                  {guidelines.titleGuide && (
+                    <p className="text-[10px] text-muted-foreground line-clamp-1">
+                      Guidelines: {guidelines.titleGuide}
+                    </p>
+                  )}
+                </div>
+              )
+            })()}
           </div>
 
           {/* Action Buttons: Run Now & Schedule Cycle */}

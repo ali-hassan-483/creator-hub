@@ -24,6 +24,7 @@ export async function GET() {
         channelEmail: true,
         whopEmail: true,
         niche: true,
+        platform: true,
         status: true,
         _count: {
           select: { automationChannels: true },
@@ -79,9 +80,10 @@ export async function GET() {
         const hasWhopCookies = wEmail ? configuredWhopEmails.has(wEmail) : false
         return {
           id: c.id,
-          name: c.channelName || 'YouTube Channel',
+          name: c.channelName || (c.platform === 'instagram' ? 'Instagram Page' : 'YouTube Channel'),
           handle: c.channelHandle || '',
           niche: c.niche || 'General',
+          platform: c.platform || 'youtube',
           email: c.channelEmail || 'No Email',
           whopEmail: c.whopEmail || 'No Whop Email',
           hasWhopCookies,
