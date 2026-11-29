@@ -3,6 +3,7 @@ import { requireUser } from '@/lib/auth-helpers'
 import { prisma } from '@/lib/db'
 import { encryptIfPresent, decryptIfPresent } from '@/lib/encryption'
 import { verifyGoogleRefreshToken } from '@/lib/youtube-auth'
+import { verifyInstagramToken } from '@/lib/instagram-auth'
 import { z } from 'zod'
 
 const updateChannelSchema = z.object({
@@ -87,34 +88,66 @@ export async function PATCH(
 
     const isUpdatingCredentials = !!(data.clientSecret?.trim() || data.refreshToken?.trim())
     if (isUpdatingCredentials) {
-      const effectiveClientId = data.clientId?.trim() || existing.clientId || ''
-      const effectiveSecret = data.clientSecret?.trim() || decryptIfPresent(existing.clientSecretEnc) || ''
-      const effectiveToken = data.refreshToken?.trim() || decryptIfPresent(existing.refreshTokenEnc) || ''
+      const channelPlatform = existing.platform || 'youtube'
 
-      if (!effectiveClientId || !effectiveSecret || !effectiveToken) {
-        return NextResponse.json(
-          { error: 'Both Client Secret and Refresh Token are required when updating credentials.' },
-          { status: 400 }
-        )
-      }
+      if (channelPlatform === 'instagram') {
+        const effectiveToken = data.refreshToken?.trim() || decryptIfPresent(existing.refreshTokenEnc) || ''
+        if (!effectiveToken) {
+          return NextResponse.json(
+            { error: 'Meta Long-Lived Access Token is required when updating credentials.' },
+            { status: 400 }
+          )
+        }
 
-      // Verify new credentials with Google OAuth
-      const verifyRes = await verifyGoogleRefreshToken(effectiveClientId, effectiveSecret, effectiveToken)
-      if (!verifyRes.valid) {
-        return NextResponse.json(
-          { error: `Google OAuth verification failed: ${verifyRes.error}` },
-          { status: 400 }
-        )
-      }
+        const verifyRes = await verifyInstagramToken(effectiveToken)
+        if (!verifyRes.valid) {
+          return NextResponse.json(
+            { error: `Meta Instagram verification failed: ${verifyRes.error}` },
+            { status: 400 }
+          )
+        }
 
-      if (data.clientSecret?.trim()) {
-        newClientSecretEnc = encryptIfPresent(data.clientSecret.trim())
-      }
-      if (data.refreshToken?.trim()) {
-        newRefreshTokenEnc = encryptIfPresent(data.refreshToken.trim())
-      }
-      if (verifyRes.channelIdExt) {
-        newChannelIdExt = verifyRes.channelIdExt
+        if (data.refreshToken?.trim()) {
+          newRefreshTokenEnc = encryptIfPresent(data.refreshToken.trim())
+        }
+        if (verifyRes.instagramUserId) {
+          newChannelIdExt = verifyRes.instagramUserId
+          updatedExtra = {
+            ...updatedExtra,
+            instagramUserId: verifyRes.instagramUserId,
+            instagramUsername: verifyRes.username || updatedExtra.instagramUsername,
+          }
+        }
+      } else {
+        const effectiveClientId = data.clientId?.trim() || existing.clientId || ''
+        const effectiveSecret = data.clientSecret?.trim() || decryptIfPresent(existing.clientSecretEnc) || ''
+        const effectiveToken = data.refreshToken?.trim() || decryptIfPresent(existing.refreshTokenEnc) || ''
+
+        if (!effectiveClientId || !effectiveSecret || !effectiveToken) {
+          return NextResponse.json(
+            { error: 'Both Client Secret and Refresh Token are required when updating credentials.' },
+            { status: 400 }
+          )
+        }
+
+        // Verify new credentials with Google OAuth
+        const verifyRes = await verifyGoogleRefreshToken(effectiveClientId, effectiveSecret, effectiveToken)
+        if (!verifyRes.valid) {
+          return NextResponse.json(
+            { error: `Google OAuth verification failed: ${verifyRes.error}` },
+            { status: 400 }
+          )
+        }
+
+        if (data.clientSecret?.trim()) {
+          newClientSecretEnc = encryptIfPresent(data.clientSecret.trim())
+        }
+        if (data.refreshToken?.trim()) {
+          newRefreshTokenEnc = encryptIfPresent(data.refreshToken.trim())
+        }
+        if (verifyRes.channelIdExt) {
+          newChannelIdExt = verifyRes.channelIdExt
+        }
       }
     }
 

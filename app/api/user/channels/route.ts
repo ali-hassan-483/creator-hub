@@ -3,22 +3,25 @@ import { requireUser } from '@/lib/auth-helpers'
 import { prisma } from '@/lib/db'
 import { encryptIfPresent, decryptIfPresent } from '@/lib/encryption'
 import { verifyGoogleRefreshToken } from '@/lib/youtube-auth'
+import { verifyInstagramToken } from '@/lib/instagram-auth'
 import { z } from 'zod'
 
-const addChannelSchema = z.object({
-  channelName: z.string().min(1, 'Channel Name is required'),
-  channelHandle: z.string().min(1, 'Channel Handler / Handle is required'),
-  channelEmail: z.string().email('Valid Channel / YouTube Email is required'),
+const channelInputSchema = z.object({
+  platform: z.enum(['youtube', 'instagram']).default('youtube'),
+  channelName: z.string().min(1, 'Channel/Page Name is required'),
+  channelHandle: z.string().min(1, 'Handler / Handle is required'),
+  channelEmail: z.string().email('Valid Email is required'),
   whopEmail: z.string().email('Valid Whop Account Email is required'),
   niche: z.string().min(1, 'Niche is required'),
-  clientId: z.string().min(1, 'Client ID is required'),
-  clientSecret: z.string().min(1, 'Client Secret is required'),
-  refreshToken: z.string().min(1, 'Refresh Token is required'),
+  clientId: z.string().optional().default(''),
+  clientSecret: z.string().optional().default(''),
+  refreshToken: z.string().optional().default(''),
+  accessToken: z.string().optional().default(''),
   status: z.enum(['active', 'inactive']).default('active'),
 })
 
 const bulkChannelSchema = z.object({
-  channels: z.array(addChannelSchema).min(1, 'At least one channel is required'),
+  channels: z.array(channelInputSchema).min(1, 'At least one channel is required'),
 })
 
 export async function GET() {
@@ -105,30 +108,65 @@ export async function POST(req: NextRequest) {
 
       const preparedList = []
       for (const ch of data.channels) {
-        // MANDATORY: Verify that refresh token was generated with this client_id & client_secret
-        const verifyRes = await verifyGoogleRefreshToken(ch.clientId, ch.clientSecret, ch.refreshToken)
-        if (!verifyRes.valid) {
-          return NextResponse.json(
-            { error: `Verification failed for channel "${ch.channelName}": ${verifyRes.error}` },
-            { status: 400 }
-          )
-        }
+        if (ch.platform === 'instagram') {
+          const igToken = ch.accessToken || ch.refreshToken || ''
+          const verifyRes = await verifyInstagramToken(igToken)
+          if (!verifyRes.valid) {
+            return NextResponse.json(
+              { error: `Instagram verification failed for "${ch.channelName}": ${verifyRes.error}` },
+              { status: 400 }
+            )
+          }
 
-        preparedList.push({
-          userId,
-          channelName: ch.channelName.trim(),
-          channelHandle: ch.channelHandle.trim().startsWith('@') ? ch.channelHandle.trim() : `@${ch.channelHandle.trim()}`,
-          channelIdExt: verifyRes.channelIdExt || ch.channelHandle.trim(),
-          channelEmail: ch.channelEmail.trim().toLowerCase(),
-          whopEmail: ch.whopEmail.trim().toLowerCase(),
-          niche: ch.niche.trim(),
-          clientId: ch.clientId.trim(),
-          clientSecretEnc: encryptIfPresent(ch.clientSecret.trim()),
-          refreshTokenEnc: encryptIfPresent(ch.refreshToken.trim()),
-          status: ch.status,
-          platform: 'youtube',
-          addedAt: new Date(),
-        })
+          preparedList.push({
+            userId,
+            channelName: ch.channelName.trim(),
+            channelHandle: ch.channelHandle.trim().startsWith('@') ? ch.channelHandle.trim() : `@${ch.channelHandle.trim()}`,
+            channelIdExt: verifyRes.accountId || ch.clientId || ch.channelHandle.trim(),
+            channelEmail: ch.channelEmail.trim().toLowerCase(),
+            whopEmail: ch.whopEmail.trim().toLowerCase(),
+            niche: ch.niche.trim(),
+            clientId: ch.clientId?.trim() || null,
+            clientSecretEnc: encryptIfPresent(ch.clientSecret?.trim() || null),
+            refreshTokenEnc: encryptIfPresent(igToken.trim()),
+            status: ch.status,
+            platform: 'instagram',
+            extraData: { instagramUserId: verifyRes.accountId || ch.clientId || null },
+            addedAt: new Date(),
+          })
+        } else {
+          // YouTube
+          if (!ch.clientId || !ch.clientSecret || !ch.refreshToken) {
+            return NextResponse.json(
+              { error: `Client ID, Secret, and Refresh Token required for YouTube channel "${ch.channelName}".` },
+              { status: 400 }
+            )
+          }
+
+          const verifyRes = await verifyGoogleRefreshToken(ch.clientId, ch.clientSecret, ch.refreshToken)
+          if (!verifyRes.valid) {
+            return NextResponse.json(
+              { error: `Verification failed for channel "${ch.channelName}": ${verifyRes.error}` },
+              { status: 400 }
+            )
+          }
+
+          preparedList.push({
+            userId,
+            channelName: ch.channelName.trim(),
+            channelHandle: ch.channelHandle.trim().startsWith('@') ? ch.channelHandle.trim() : `@${ch.channelHandle.trim()}`,
+            channelIdExt: verifyRes.channelIdExt || ch.channelHandle.trim(),
+            channelEmail: ch.channelEmail.trim().toLowerCase(),
+            whopEmail: ch.whopEmail.trim().toLowerCase(),
+            niche: ch.niche.trim(),
+            clientId: ch.clientId.trim(),
+            clientSecretEnc: encryptIfPresent(ch.clientSecret.trim()),
+            refreshTokenEnc: encryptIfPresent(ch.refreshToken.trim()),
+            status: ch.status,
+            platform: 'youtube',
+            addedAt: new Date(),
+          })
+        }
       }
 
       await prisma.channel.createMany({ data: preparedList })
@@ -136,14 +174,76 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         success: true,
         count: preparedList.length,
-        message: `Successfully verified and added ${preparedList.length} channels.`,
+        message: `Successfully verified and added ${preparedList.length} channels / pages.`,
       }, { status: 201 })
     }
 
-    // 2. Single Channel Addition with mandatory token verification
-    const data = addChannelSchema.parse(body)
+    // 2. Single Channel Addition with verification
+    const data = channelInputSchema.parse(body)
 
-    // MANDATORY VERIFICATION: Google OAuth test
+    if (data.platform === 'instagram') {
+      const igToken = data.accessToken || data.refreshToken || ''
+      const verification = await verifyInstagramToken(igToken)
+      if (!verification.valid) {
+        return NextResponse.json(
+          { error: `Instagram Token Verification Failed: ${verification.error}` },
+          { status: 400 }
+        )
+      }
+
+      const cleanHandle = data.channelHandle.trim().startsWith('@')
+        ? data.channelHandle.trim()
+        : `@${data.channelHandle.trim()}`
+
+      const newChannel = await prisma.channel.create({
+        data: {
+          userId,
+          channelName: data.channelName.trim(),
+          channelHandle: cleanHandle,
+          channelIdExt: verification.accountId || data.clientId || cleanHandle,
+          channelEmail: data.channelEmail.trim().toLowerCase(),
+          whopEmail: data.whopEmail.trim().toLowerCase(),
+          niche: data.niche.trim(),
+          clientId: data.clientId?.trim() || null,
+          clientSecretEnc: encryptIfPresent(data.clientSecret?.trim() || null),
+          refreshTokenEnc: encryptIfPresent(igToken.trim()),
+          status: data.status,
+          platform: 'instagram',
+          extraData: { instagramUserId: verification.accountId || data.clientId || null },
+          addedAt: new Date(),
+        },
+        select: {
+          id: true,
+          channelName: true,
+          channelHandle: true,
+          channelEmail: true,
+          whopEmail: true,
+          niche: true,
+          clientId: true,
+          status: true,
+          platform: true,
+          addedAt: true,
+        },
+      })
+
+      return NextResponse.json(
+        {
+          ...newChannel,
+          verified: true,
+          message: 'Instagram page verified and connected successfully!',
+        },
+        { status: 201 }
+      )
+    }
+
+    // Default: YouTube
+    if (!data.clientId || !data.clientSecret || !data.refreshToken) {
+      return NextResponse.json(
+        { error: 'Client ID, Client Secret, and Refresh Token are required for YouTube channel.' },
+        { status: 400 }
+      )
+    }
+
     const verification = await verifyGoogleRefreshToken(
       data.clientId,
       data.clientSecret,

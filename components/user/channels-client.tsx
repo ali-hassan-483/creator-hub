@@ -7,7 +7,8 @@ import {
   Check, ExternalLink, Trash2, Edit3, ArrowUpRight,
   ArrowDownRight, CheckCircle2, XCircle, AlertTriangle,
   Clock, Download, RefreshCw, LayoutGrid, LayoutList,
-  Key, ShieldCheck, Eye, EyeOff, Sparkles, AlertCircle
+  Key, ShieldCheck, Eye, EyeOff, Sparkles, AlertCircle,
+  Instagram
 } from 'lucide-react'
 
 interface ChannelItem {
@@ -42,7 +43,14 @@ interface ChannelsClientProps {
 export function ChannelsClient({ initialChannels, stats: initialStats }: ChannelsClientProps) {
   const [channels, setChannels] = useState<ChannelItem[]>(initialChannels)
   const [stats, setStats] = useState(initialStats)
+  const [activePlatform, setActivePlatform] = useState<'youtube' | 'instagram'>('youtube')
+  const [modalPlatform, setModalPlatform] = useState<'youtube' | 'instagram'>('youtube')
   const [search, setSearch] = useState('')
+
+  const youtubeChannels = channels.filter((c) => (c.platform || 'youtube') === 'youtube')
+  const instagramChannels = channels.filter((c) => c.platform === 'instagram')
+  const youtubeCount = youtubeChannels.length
+  const instagramCount = instagramChannels.length
   const [selectedNiches, setSelectedNiches] = useState<string[]>([])
   const [selectedEmails, setSelectedEmails] = useState<string[]>([])
   const [selectedWhopEmails, setSelectedWhopEmails] = useState<string[]>([])
@@ -267,6 +275,9 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
 
   // Filter channels
   const filteredChannels = channels.filter((c) => {
+    const channelPlatform = c.platform || 'youtube'
+    if (channelPlatform !== activePlatform) return false
+
     const q = search.trim().toLowerCase()
     const matchesSearch =
       !q ||
@@ -302,20 +313,50 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
     }
   }
 
-  // 1. Single Channel Submit (Automatically tests credentials with Google OAuth)
+  // 1. Single Channel Submit (Tests credentials with Google OAuth or Meta API)
   async function handleSingleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setLoading(true)
     setError('')
 
-    // Reset verification message
-    setVerifyStatus({ tested: false, success: false, message: 'Verifying refresh token with Google OAuth...' })
+    const isInstagram = modalPlatform === 'instagram'
+    setVerifyStatus({
+      tested: false,
+      success: false,
+      message: isInstagram ? 'Verifying access token with Meta API...' : 'Verifying refresh token with Google OAuth...',
+    })
+
+    const payload = isInstagram
+      ? {
+          platform: 'instagram',
+          channelName: form.channelName.trim(),
+          channelHandle: form.channelHandle.trim(),
+          channelEmail: form.channelEmail.trim(),
+          whopEmail: form.whopEmail.trim(),
+          niche: form.niche.trim(),
+          accessToken: form.refreshToken.trim(),
+          refreshToken: form.refreshToken.trim(),
+          clientId: form.clientId.trim() || undefined,
+          status: form.status,
+        }
+      : {
+          platform: 'youtube',
+          channelName: form.channelName.trim(),
+          channelHandle: form.channelHandle.trim(),
+          channelEmail: form.channelEmail.trim(),
+          whopEmail: form.whopEmail.trim(),
+          niche: form.niche.trim(),
+          clientId: form.clientId.trim(),
+          clientSecret: form.clientSecret.trim(),
+          refreshToken: form.refreshToken.trim(),
+          status: form.status,
+        }
 
     try {
       const res = await fetch('/api/user/channels', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify(payload),
       })
 
       const result = await res.json()
@@ -358,32 +399,54 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
 
     const lines = bulkText.split('\n').map((l) => l.trim()).filter((l) => l.length > 0)
     if (lines.length === 0) {
-      setError('Please paste at least one channel.')
+      setError('Please paste at least one channel / page.')
       setLoading(false)
       return
     }
 
-    // Expecting CSV format in lines:
-    // Name, Handler, Channel Email, Whop Email, Niche, Client_ID, Client_Secret, Refresh_Token, Status
+    const isInstagram = modalPlatform === 'instagram'
     const parsedChannels = []
+
     for (const line of lines) {
-      const p = line.split(',').map((x) => x.trim())
-      if (p.length < 8) {
-        setError(`Line "${line.slice(0, 30)}..." does not have all required fields (Name, Handler, Channel Email, Whop Email, Niche, Client_ID, Client_Secret, Refresh_Token).`)
-        setLoading(false)
-        return
+      const p = (line.includes('|') ? line.split('|') : line.split(',')).map((x) => x.trim())
+      if (isInstagram) {
+        // Name, Handler, Account Email, Whop Email, Niche, Meta Access Token, (optional) Status
+        if (p.length < 6) {
+          setError(`Line "${line.slice(0, 30)}..." does not have all required fields for Instagram (Page Name, Handler, Account Email, Whop Email, Niche, Meta Access Token).`)
+          setLoading(false)
+          return
+        }
+        parsedChannels.push({
+          platform: 'instagram',
+          channelName: p[0],
+          channelHandle: p[1],
+          channelEmail: p[2],
+          whopEmail: p[3],
+          niche: p[4],
+          accessToken: p[5],
+          refreshToken: p[5],
+          status: (p[6]?.toLowerCase() === 'inactive' ? 'inactive' : 'active') as 'active' | 'inactive',
+        })
+      } else {
+        // YouTube: Name, Handler, Channel Email, Whop Email, Niche, Client_ID, Client_Secret, Refresh_Token, (optional) Status
+        if (p.length < 8) {
+          setError(`Line "${line.slice(0, 30)}..." does not have all required fields for YouTube (Name, Handler, Channel Email, Whop Email, Niche, Client_ID, Client_Secret, Refresh_Token).`)
+          setLoading(false)
+          return
+        }
+        parsedChannels.push({
+          platform: 'youtube',
+          channelName: p[0],
+          channelHandle: p[1],
+          channelEmail: p[2],
+          whopEmail: p[3],
+          niche: p[4],
+          clientId: p[5],
+          clientSecret: p[6],
+          refreshToken: p[7],
+          status: (p[8]?.toLowerCase() === 'inactive' ? 'inactive' : 'active') as 'active' | 'inactive',
+        })
       }
-      parsedChannels.push({
-        channelName: p[0],
-        channelHandle: p[1],
-        channelEmail: p[2],
-        whopEmail: p[3],
-        niche: p[4],
-        clientId: p[5],
-        clientSecret: p[6],
-        refreshToken: p[7],
-        status: (p[8]?.toLowerCase() === 'inactive' ? 'inactive' : 'active') as 'active' | 'inactive',
-      })
     }
 
     try {
@@ -425,52 +488,95 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
 
       // Check header
       const headerLine = lines[0].toLowerCase()
-      const isHeader = headerLine.includes('channel') || headerLine.includes('client') || headerLine.includes('email')
+      const isHeader = headerLine.includes('channel') || headerLine.includes('client') || headerLine.includes('email') || headerLine.includes('meta') || headerLine.includes('token')
       const startIndex = isHeader ? 1 : 0
 
-      let nameIdx = 0
-      let handleIdx = 1
-      let channelEmailIdx = 2
-      let whopEmailIdx = 3
-      let nicheIdx = 4
-      let clientIdIdx = 5
-      let clientSecretIdx = 6
-      let refreshTokenIdx = 7
-      let statusIdx = 8
-
-      if (isHeader) {
-        const headers = lines[0].split(',').map((h) => h.trim().toLowerCase().replace(/^"|"$/g, ''))
-        headers.forEach((h, idx) => {
-          if (h.includes('whop')) whopEmailIdx = idx
-          else if (h.includes('channel email') || h.includes('youtube email') || (h.includes('email') && !h.includes('whop'))) channelEmailIdx = idx
-          else if (h.includes('handle') || h.includes('handler')) handleIdx = idx
-          else if (h.includes('channel name') || h === 'name' || h === 'channel') nameIdx = idx
-          else if (h.includes('niche')) nicheIdx = idx
-          else if (h.includes('client_id') || h.includes('client id')) clientIdIdx = idx
-          else if (h.includes('client secret') || h.includes('client_secret')) clientSecretIdx = idx
-          else if (h.includes('refresh') || h.includes('token')) refreshTokenIdx = idx
-          else if (h.includes('status')) statusIdx = idx
-        })
-      }
-
+      const isInstagram = modalPlatform === 'instagram'
       const parsed: Array<any> = []
 
-      for (let i = startIndex; i < lines.length; i++) {
-        const parts = lines[i].split(',').map((p) => p.trim().replace(/^"|"$/g, ''))
-        if (parts.length >= 8) {
-          parsed.push({
-            channelName: parts[nameIdx] || parts[0],
-            channelHandle: parts[handleIdx] || parts[1],
-            channelEmail: parts[channelEmailIdx] || parts[2],
-            whopEmail: parts[whopEmailIdx] || parts[3],
-            niche: parts[nicheIdx] || parts[4],
-            clientId: parts[clientIdIdx] || parts[5],
-            clientSecret: parts[clientSecretIdx] || parts[6],
-            refreshToken: parts[refreshTokenIdx] || parts[7],
-            status: (parts[statusIdx] || parts[8])?.toLowerCase() === 'inactive' ? 'inactive' : 'active',
+      if (isInstagram) {
+        let nameIdx = 0
+        let handleIdx = 1
+        let channelEmailIdx = 2
+        let whopEmailIdx = 3
+        let nicheIdx = 4
+        let tokenIdx = 5
+        let statusIdx = 6
+
+        if (isHeader) {
+          const headers = lines[0].split(',').map((h) => h.trim().toLowerCase().replace(/^"|"$/g, ''))
+          headers.forEach((h, idx) => {
+            if (h.includes('whop')) whopEmailIdx = idx
+            else if (h.includes('email') && !h.includes('whop')) channelEmailIdx = idx
+            else if (h.includes('handle') || h.includes('handler')) handleIdx = idx
+            else if (h.includes('name') || h.includes('page') || h.includes('channel')) nameIdx = idx
+            else if (h.includes('niche')) nicheIdx = idx
+            else if (h.includes('token') || h.includes('access')) tokenIdx = idx
+            else if (h.includes('status')) statusIdx = idx
           })
         }
+
+        for (let i = startIndex; i < lines.length; i++) {
+          const parts = lines[i].split(',').map((p) => p.trim().replace(/^"|"$/g, ''))
+          if (parts.length >= 6) {
+            parsed.push({
+              platform: 'instagram',
+              channelName: parts[nameIdx] || parts[0],
+              channelHandle: parts[handleIdx] || parts[1],
+              channelEmail: parts[channelEmailIdx] || parts[2],
+              whopEmail: parts[whopEmailIdx] || parts[3],
+              niche: parts[nicheIdx] || parts[4],
+              accessToken: parts[tokenIdx] || parts[5],
+              refreshToken: parts[tokenIdx] || parts[5],
+              status: (parts[statusIdx] || parts[6])?.toLowerCase() === 'inactive' ? 'inactive' : 'active',
+            })
+          }
+        }
+      } else {
+        let nameIdx = 0
+        let handleIdx = 1
+        let channelEmailIdx = 2
+        let whopEmailIdx = 3
+        let nicheIdx = 4
+        let clientIdIdx = 5
+        let clientSecretIdx = 6
+        let refreshTokenIdx = 7
+        let statusIdx = 8
+
+        if (isHeader) {
+          const headers = lines[0].split(',').map((h) => h.trim().toLowerCase().replace(/^"|"$/g, ''))
+          headers.forEach((h, idx) => {
+            if (h.includes('whop')) whopEmailIdx = idx
+            else if (h.includes('channel email') || h.includes('youtube email') || (h.includes('email') && !h.includes('whop'))) channelEmailIdx = idx
+            else if (h.includes('handle') || h.includes('handler')) handleIdx = idx
+            else if (h.includes('channel name') || h === 'name' || h === 'channel') nameIdx = idx
+            else if (h.includes('niche')) nicheIdx = idx
+            else if (h.includes('client_id') || h.includes('client id')) clientIdIdx = idx
+            else if (h.includes('client secret') || h.includes('client_secret')) clientSecretIdx = idx
+            else if (h.includes('refresh') || h.includes('token')) refreshTokenIdx = idx
+            else if (h.includes('status')) statusIdx = idx
+          })
+        }
+
+        for (let i = startIndex; i < lines.length; i++) {
+          const parts = lines[i].split(',').map((p) => p.trim().replace(/^"|"$/g, ''))
+          if (parts.length >= 8) {
+            parsed.push({
+              platform: 'youtube',
+              channelName: parts[nameIdx] || parts[0],
+              channelHandle: parts[handleIdx] || parts[1],
+              channelEmail: parts[channelEmailIdx] || parts[2],
+              whopEmail: parts[whopEmailIdx] || parts[3],
+              niche: parts[nicheIdx] || parts[4],
+              clientId: parts[clientIdIdx] || parts[5],
+              clientSecret: parts[clientSecretIdx] || parts[6],
+              refreshToken: parts[refreshTokenIdx] || parts[7],
+              status: (parts[statusIdx] || parts[8])?.toLowerCase() === 'inactive' ? 'inactive' : 'active',
+            })
+          }
+        }
       }
+
       setCsvParsed(parsed)
     }
     reader.readAsText(file)
@@ -479,7 +585,11 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
   async function handleCsvSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (csvParsed.length === 0) {
-      setError('No valid channels found in CSV file. Ensure all 8 required fields (Name, Handler, Channel Email, Whop Email, Niche, Client_ID, Client_Secret, Refresh_Token) are included.')
+      setError(
+        modalPlatform === 'instagram'
+          ? 'No valid Instagram pages found in CSV file. Ensure all 6 required fields (Page Name, Handler, Account Email, Whop Email, Niche, Meta Access Token) are included.'
+          : 'No valid channels found in CSV file. Ensure all 8 required fields (Name, Handler, Channel Email, Whop Email, Niche, Client_ID, Client_Secret, Refresh_Token) are included.'
+      )
       return
     }
     setLoading(true)
@@ -506,15 +616,27 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
   }
 
   function downloadCsvTemplate() {
-    const csvContent =
-      'data:text/csv;charset=utf-8,Channel Name,Channel Handler,Channel Email,Whop Email,Niche,Client_ID,Client Secret,Refresh Token,Status\nDaily Gaming Clips,@DailyGamingClips,clips@gmail.com,whopowner@gmail.com,Gaming,1234567890-abc.apps.googleusercontent.com,GOCSPX-secret123,1//04xyzRefreshToken...,Active\nTech Daily,@TechDaily,tech@gmail.com,whopowner@gmail.com,Technology,1234567890-abc.apps.googleusercontent.com,GOCSPX-secret123,1//04abcRefreshToken...,Active\n'
-    const encodedUri = encodeURI(csvContent)
-    const link = document.createElement('a')
-    link.setAttribute('href', encodedUri)
-    link.setAttribute('download', 'youtube_channels_template.csv')
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
+    if (modalPlatform === 'instagram') {
+      const csvContent =
+        'data:text/csv;charset=utf-8,Page Name,Instagram Handler,Account Email,Whop Email,Niche,Meta Access Token,Status\nDaily Tech Reels,@DailyTechReels,meta@gmail.com,whopowner@gmail.com,Tech,EAAB...long_lived_token,Active\nGaming Moments,@GamingMoments,creator@gmail.com,whopowner@gmail.com,Gaming,EAAB...long_lived_token,Active\n'
+      const encodedUri = encodeURI(csvContent)
+      const link = document.createElement('a')
+      link.setAttribute('href', encodedUri)
+      link.setAttribute('download', 'instagram_pages_template.csv')
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+    } else {
+      const csvContent =
+        'data:text/csv;charset=utf-8,Channel Name,Channel Handler,Channel Email,Whop Email,Niche,Client_ID,Client Secret,Refresh Token,Status\nDaily Gaming Clips,@DailyGamingClips,clips@gmail.com,whopowner@gmail.com,Gaming,1234567890-abc.apps.googleusercontent.com,GOCSPX-secret123,1//04xyzRefreshToken...,Active\nTech Daily,@TechDaily,tech@gmail.com,whopowner@gmail.com,Technology,1234567890-abc.apps.googleusercontent.com,GOCSPX-secret123,1//04abcRefreshToken...,Active\n'
+      const encodedUri = encodeURI(csvContent)
+      const link = document.createElement('a')
+      link.setAttribute('href', encodedUri)
+      link.setAttribute('download', 'youtube_channels_template.csv')
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+    }
   }
 
   // Status Switcher
@@ -554,11 +676,18 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-card border border-border rounded-xl p-4 shadow-xs">
           <div className="flex items-center justify-between text-muted-foreground mb-2">
-            <span className="text-xs font-medium uppercase tracking-wider">Total Channels</span>
-            <Tv size={16} className="text-primary" />
+            <span className="text-xs font-medium uppercase tracking-wider">Total Accounts</span>
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-500/10 text-red-600 dark:text-red-400">
+                <Tv size={10} /> {youtubeCount}
+              </span>
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-400">
+                <Instagram size={10} /> {instagramCount}
+              </span>
+            </div>
           </div>
-          <p className="text-2xl font-bold text-foreground">{stats.totalChannels}</p>
-          <span className="text-xs text-muted-foreground">Connected YouTube channels</span>
+          <p className="text-2xl font-bold text-foreground">{channels.length}</p>
+          <span className="text-xs text-muted-foreground">Connected YouTube & Instagram</span>
         </div>
 
         <div className="bg-card border border-border rounded-xl p-4 shadow-xs">
@@ -567,7 +696,7 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
             <ArrowUpRight size={16} className="text-emerald-500" />
           </div>
           <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">+{stats.addedToday}</p>
-          <span className="text-xs text-muted-foreground">Channels registered today</span>
+          <span className="text-xs text-muted-foreground">Accounts registered today</span>
         </div>
 
         <div className="bg-card border border-border rounded-xl p-4 shadow-xs">
@@ -576,16 +705,53 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
             <ArrowDownRight size={16} className="text-rose-500" />
           </div>
           <p className="text-2xl font-bold text-rose-600">-{stats.removedToday}</p>
-          <span className="text-xs text-muted-foreground">Channels detached today</span>
+          <span className="text-xs text-muted-foreground">Accounts detached today</span>
         </div>
 
         <div className="bg-card border border-border rounded-xl p-4 shadow-xs">
           <div className="flex items-center justify-between text-muted-foreground mb-2">
-            <span className="text-xs font-medium uppercase tracking-wider">Active Channels</span>
+            <span className="text-xs font-medium uppercase tracking-wider">Active Accounts</span>
             <ShieldCheck size={16} className="text-emerald-500" />
           </div>
           <p className="text-2xl font-bold text-foreground">{stats.activeCount}</p>
           <span className="text-xs text-muted-foreground">Verified & active for automations</span>
+        </div>
+      </div>
+
+      {/* Top Platform Switcher Tabs */}
+      <div className="flex items-center justify-between border-b border-border pb-1">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActivePlatform('youtube')}
+            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-all ${
+              activePlatform === 'youtube'
+                ? 'border-red-600 text-red-600 dark:border-red-400 dark:text-red-400'
+                : 'border-transparent text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <Tv size={16} />
+            <span>YouTube Channels</span>
+            <span className="text-xs font-mono px-1.5 py-0.5 rounded-full bg-red-500/10 text-red-600 dark:text-red-400 font-bold">
+              {youtubeCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActivePlatform('instagram')}
+            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-all ${
+              activePlatform === 'instagram'
+                ? 'border-fuchsia-600 text-fuchsia-600 dark:border-fuchsia-400 dark:text-fuchsia-400'
+                : 'border-transparent text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <Instagram size={16} />
+            <span>Instagram Pages</span>
+            <span className="text-xs font-mono px-1.5 py-0.5 rounded-full bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-400 font-bold">
+              {instagramCount}
+            </span>
+          </button>
         </div>
       </div>
 
@@ -619,12 +785,12 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
             onChange={setSelectedWhopEmails}
           />
 
-          {/* Search channel name */}
+          {/* Search channel/page name */}
           <div className="flex items-center gap-2">
             <span className="text-xs font-medium text-[var(--text-muted)] whitespace-nowrap">Search:</span>
             <input
               type="text"
-              placeholder="Search channel name..."
+              placeholder={activePlatform === 'instagram' ? 'Search page name...' : 'Search channel name...'}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="px-3 py-1.5 rounded-xl neu-pressed text-xs text-[var(--text-primary)] focus:outline-none w-44 sm:w-52"
@@ -656,14 +822,19 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
 
           <button
             onClick={() => {
+              setModalPlatform(activePlatform)
               setIsAddModalOpen(true)
               setError('')
               setVerifyStatus({ tested: false, success: false, message: '' })
             }}
-            className="flex items-center justify-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-semibold hover:bg-primary/90 transition-colors shadow-sm"
+            className={`flex items-center justify-center gap-2 px-4 py-2 text-white rounded-lg text-sm font-semibold transition-colors shadow-sm ${
+              activePlatform === 'instagram'
+                ? 'bg-gradient-to-r from-purple-600 via-pink-600 to-rose-600 hover:opacity-90'
+                : 'bg-primary hover:bg-primary/90 text-primary-foreground'
+            }`}
           >
             <Plus size={16} />
-            Add Channel
+            {activePlatform === 'instagram' ? 'Add Instagram Page' : 'Add YouTube Channel'}
           </button>
         </div>
       </div>
@@ -716,9 +887,13 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
                       className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary/30 cursor-pointer"
                     />
                   </th>
-                  <th className="text-left px-3 py-3 font-medium">Channel & Handle</th>
+                  <th className="text-left px-3 py-3 font-medium">
+                    {activePlatform === 'instagram' ? 'Page & Handle' : 'Channel & Handle'}
+                  </th>
                   <th className="text-left px-3 py-3 font-medium">Niche</th>
-                  <th className="text-left px-3 py-3 font-medium">YouTube Email</th>
+                  <th className="text-left px-3 py-3 font-medium">
+                    {activePlatform === 'instagram' ? 'Account Email' : 'YouTube Email'}
+                  </th>
                   <th className="text-left px-3 py-3 font-medium">Whop Email</th>
                   <th className="text-left px-3 py-3 font-medium">Status</th>
                   <th className="text-right px-3 py-3 font-medium">Actions</th>
@@ -728,7 +903,9 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
                 {filteredChannels.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-12 text-center text-muted-foreground">
-                      No channels found. Click "+ Add Channel" to register a YouTube channel.
+                      {activePlatform === 'instagram'
+                        ? 'No Instagram pages found. Click "+ Add Instagram Page" to connect.'
+                        : 'No channels found. Click "+ Add YouTube Channel" to register a YouTube channel.'}
                     </td>
                   </tr>
                 ) : (
@@ -747,12 +924,18 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
                       {/* Name & Handler Consolidated */}
                       <td className="px-3 py-2.5">
                         <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
-                            <Tv size={16} />
+                          <div
+                            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                              ch.platform === 'instagram'
+                                ? 'bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-400'
+                                : 'bg-red-500/10 text-red-600 dark:text-red-400'
+                            }`}
+                          >
+                            {ch.platform === 'instagram' ? <Instagram size={16} /> : <Tv size={16} />}
                           </div>
                           <div className="min-w-0">
                             <p className="font-semibold text-foreground text-xs truncate max-w-[170px]" title={ch.channelName || ''}>
-                              {ch.channelName || 'YouTube Channel'}
+                              {ch.channelName || (ch.platform === 'instagram' ? 'Instagram Page' : 'YouTube Channel')}
                             </p>
                             <div className="flex items-center gap-1 font-mono text-[11px] text-primary">
                               <span className="truncate max-w-[130px]">{ch.channelHandle || '—'}</span>
@@ -849,7 +1032,7 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredChannels.length === 0 ? (
             <div className="col-span-full bg-card border border-border rounded-xl p-12 text-center text-muted-foreground">
-              No channels found.
+              {activePlatform === 'instagram' ? 'No Instagram pages found.' : 'No YouTube channels found.'}
             </div>
           ) : (
             filteredChannels.map((ch) => (
@@ -862,12 +1045,18 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
                       onChange={() => toggleSelect(ch.id)}
                       className="w-4 h-4 rounded border-border text-primary focus:ring-primary/30 cursor-pointer mt-1"
                     />
-                    <div className="w-9 h-9 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 flex items-center justify-center font-bold">
-                      <Tv size={18} />
+                    <div
+                      className={`w-9 h-9 rounded-lg flex items-center justify-center font-bold shrink-0 ${
+                        ch.platform === 'instagram'
+                          ? 'bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-400'
+                          : 'bg-red-500/10 text-red-600 dark:text-red-400'
+                      }`}
+                    >
+                      {ch.platform === 'instagram' ? <Instagram size={18} /> : <Tv size={18} />}
                     </div>
                     <div>
                       <h4 className="font-semibold text-foreground text-sm truncate max-w-[170px]">
-                        {ch.channelName}
+                        {ch.channelName || (ch.platform === 'instagram' ? 'Instagram Page' : 'YouTube Channel')}
                       </h4>
                       <p className="text-xs text-primary font-mono truncate max-w-[170px]">
                         {ch.channelHandle}
@@ -945,9 +1134,13 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
             {/* Header */}
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <div>
-                <h3 className="text-lg font-bold text-foreground">Add YouTube Channel</h3>
+                <h3 className="text-lg font-bold text-foreground">
+                  {modalPlatform === 'instagram' ? 'Connect Instagram Page' : 'Add YouTube Channel'}
+                </h3>
                 <p className="text-xs text-muted-foreground">
-                  Credentials are automatically tested with Google OAuth to verify the refresh token.
+                  {modalPlatform === 'instagram'
+                    ? 'Credentials are automatically tested with Meta Graph API to verify the access token.'
+                    : 'Credentials are automatically tested with Google OAuth to verify the refresh token.'}
                 </p>
               </div>
               <button
@@ -955,6 +1148,40 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
                 className="text-muted-foreground hover:text-foreground text-sm"
               >
                 ✕
+              </button>
+            </div>
+
+            {/* Platform Selector Switcher */}
+            <div className="grid grid-cols-2 gap-2 p-1 bg-muted/60 rounded-lg">
+              <button
+                type="button"
+                onClick={() => {
+                  setModalPlatform('youtube')
+                  setError('')
+                  setVerifyStatus({ tested: false, success: false, message: '' })
+                }}
+                className={`py-2 px-3 rounded-md text-xs font-semibold transition-all flex items-center justify-center gap-2 ${
+                  modalPlatform === 'youtube'
+                    ? 'bg-red-600 text-white shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Tv size={15} /> YouTube Channel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setModalPlatform('instagram')
+                  setError('')
+                  setVerifyStatus({ tested: false, success: false, message: '' })
+                }}
+                className={`py-2 px-3 rounded-md text-xs font-semibold transition-all flex items-center justify-center gap-2 ${
+                  modalPlatform === 'instagram'
+                    ? 'bg-gradient-to-r from-purple-600 via-pink-600 to-rose-600 text-white shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Instagram size={15} /> Instagram Page
               </button>
             </div>
 
@@ -1010,24 +1237,28 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
               </div>
             )}
 
-            {/* TAB 1: Single Add (All 7 fields + Live Test) */}
+            {/* TAB 1: Single Add */}
             {addTab === 'single' && (
               <form onSubmit={handleSingleSubmit} className="space-y-3.5">
-                {/* 1. Channel Name & 2. Handler */}
+                {/* 1. Name & 2. Handler */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-foreground mb-1">Channel Name *</label>
+                    <label className="block text-xs font-medium text-foreground mb-1">
+                      {modalPlatform === 'instagram' ? 'Instagram Page Name *' : 'Channel Name *'}
+                    </label>
                     <input
                       type="text"
                       required
-                      placeholder="e.g. Daily Gaming Clips"
+                      placeholder={modalPlatform === 'instagram' ? 'e.g. Daily Tech Reels' : 'e.g. Daily Gaming Clips'}
                       value={form.channelName}
                       onChange={(e) => setForm({ ...form, channelName: e.target.value })}
                       className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-foreground mb-1">Channels Handler *</label>
+                    <label className="block text-xs font-medium text-foreground mb-1">
+                      {modalPlatform === 'instagram' ? 'Instagram Handle *' : 'Channels Handler *'}
+                    </label>
                     <input
                       type="text"
                       required
@@ -1039,16 +1270,16 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
                   </div>
                 </div>
 
-                {/* Channel Email (YouTube) & Whop Email */}
+                {/* Email & Whop Email */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-foreground mb-1">
-                      Channels Email (YouTube) *
+                      {modalPlatform === 'instagram' ? 'Account Email *' : 'Channels Email (YouTube) *'}
                     </label>
                     <input
                       type="email"
                       required
-                      placeholder="e.g. ytaccount@gmail.com"
+                      placeholder={modalPlatform === 'instagram' ? 'e.g. igaccount@gmail.com' : 'e.g. ytaccount@gmail.com'}
                       value={form.channelEmail}
                       onChange={(e) => setForm({ ...form, channelEmail: e.target.value })}
                       className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
@@ -1069,7 +1300,7 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
                   </div>
                 </div>
 
-                {/* 3. Niche & 7. Status */}
+                {/* Niche & Status */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-foreground mb-1">Niche *</label>
@@ -1095,70 +1326,121 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
                   </div>
                 </div>
 
-                {/* 4. Client_ID */}
-                <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">Client_ID *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="xxxx.apps.googleusercontent.com"
-                    value={form.clientId}
-                    onChange={(e) => setForm({ ...form, clientId: e.target.value })}
-                    className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring"
-                  />
-                </div>
+                {/* Credentials block based on platform */}
+                {modalPlatform === 'instagram' ? (
+                  <div className="space-y-3 p-3 bg-muted/30 rounded-lg border border-border">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-medium text-foreground">
+                          Meta Long-Lived Access Token *
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setShowToken(!showToken)}
+                          className="text-[11px] text-primary hover:underline flex items-center gap-1"
+                        >
+                          {showToken ? <EyeOff size={11} /> : <Eye size={11} />}
+                          {showToken ? 'Hide' : 'Show'}
+                        </button>
+                      </div>
+                      <textarea
+                        rows={3}
+                        required
+                        placeholder="EAABw... (Meta Long-Lived User or Page Access Token)"
+                        value={form.refreshToken}
+                        onChange={(e) => setForm({ ...form, refreshToken: e.target.value })}
+                        className="w-full p-2.5 bg-background border border-input rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+                      />
+                      <p className="text-[11px] text-muted-foreground mt-1">
+                        Needs <code className="font-mono">instagram_basic</code> &amp; <code className="font-mono">instagram_content_publish</code> permissions.
+                      </p>
+                    </div>
 
-                {/* 5. Client Secret */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-medium text-foreground">Client Secret *</label>
-                    <button
-                      type="button"
-                      onClick={() => setShowSecret(!showSecret)}
-                      className="text-[11px] text-primary hover:underline flex items-center gap-1"
-                    >
-                      {showSecret ? <EyeOff size={11} /> : <Eye size={11} />}
-                      {showSecret ? 'Hide' : 'Show'}
-                    </button>
+                    <div>
+                      <label className="block text-xs font-medium text-foreground mb-1">
+                        Instagram User / Page ID (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. 17841400... (Leave blank to auto-detect from token)"
+                        value={form.clientId}
+                        onChange={(e) => setForm({ ...form, clientId: e.target.value })}
+                        className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+                      />
+                    </div>
                   </div>
-                  <input
-                    type={showSecret ? 'text' : 'password'}
-                    required
-                    placeholder="GOCSPX-xxxx..."
-                    value={form.clientSecret}
-                    onChange={(e) => setForm({ ...form, clientSecret: e.target.value })}
-                    className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring"
-                  />
-                </div>
+                ) : (
+                  <>
+                    {/* 4. Client_ID */}
+                    <div>
+                      <label className="block text-xs font-medium text-foreground mb-1">Client_ID *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="xxxx.apps.googleusercontent.com"
+                        value={form.clientId}
+                        onChange={(e) => setForm({ ...form, clientId: e.target.value })}
+                        className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+                      />
+                    </div>
 
-                {/* 6. Refresh Token */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-medium text-foreground">Refresh Token *</label>
-                    <button
-                      type="button"
-                      onClick={() => setShowToken(!showToken)}
-                      className="text-[11px] text-primary hover:underline flex items-center gap-1"
-                    >
-                      {showToken ? <EyeOff size={11} /> : <Eye size={11} />}
-                      {showToken ? 'Hide' : 'Show'}
-                    </button>
-                  </div>
-                  <textarea
-                    rows={2}
-                    required
-                    placeholder="1//04xxxx..."
-                    value={form.refreshToken}
-                    onChange={(e) => setForm({ ...form, refreshToken: e.target.value })}
-                    className="w-full p-2.5 bg-background border border-input rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
-                  />
-                </div>
+                    {/* 5. Client Secret */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-medium text-foreground">Client Secret *</label>
+                        <button
+                          type="button"
+                          onClick={() => setShowSecret(!showSecret)}
+                          className="text-[11px] text-primary hover:underline flex items-center gap-1"
+                        >
+                          {showSecret ? <EyeOff size={11} /> : <Eye size={11} />}
+                          {showSecret ? 'Hide' : 'Show'}
+                        </button>
+                      </div>
+                      <input
+                        type={showSecret ? 'text' : 'password'}
+                        required
+                        placeholder="GOCSPX-xxxx..."
+                        value={form.clientSecret}
+                        onChange={(e) => setForm({ ...form, clientSecret: e.target.value })}
+                        className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+                      />
+                    </div>
+
+                    {/* 6. Refresh Token */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-medium text-foreground">Refresh Token *</label>
+                        <button
+                          type="button"
+                          onClick={() => setShowToken(!showToken)}
+                          className="text-[11px] text-primary hover:underline flex items-center gap-1"
+                        >
+                          {showToken ? <EyeOff size={11} /> : <Eye size={11} />}
+                          {showToken ? 'Hide' : 'Show'}
+                        </button>
+                      </div>
+                      <textarea
+                        rows={2}
+                        required
+                        placeholder="1//04xxxx..."
+                        value={form.refreshToken}
+                        onChange={(e) => setForm({ ...form, refreshToken: e.target.value })}
+                        className="w-full p-2.5 bg-background border border-input rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+                      />
+                    </div>
+                  </>
+                )}
 
                 {/* Submit & Auto-Test Action Bar */}
                 <div className="pt-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-t border-border">
                   <div className="text-[11px] text-muted-foreground flex items-center gap-1.5">
                     <ShieldCheck size={14} className="text-primary shrink-0" />
-                    <span>Automatically tests with Google OAuth on click</span>
+                    <span>
+                      {modalPlatform === 'instagram'
+                        ? 'Automatically tests with Meta Graph API on click'
+                        : 'Automatically tests with Google OAuth on click'}
+                    </span>
                   </div>
 
                   <div className="flex gap-2 w-full sm:w-auto justify-end">
@@ -1172,10 +1454,16 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
                     <button
                       type="submit"
                       disabled={loading}
-                      className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-semibold hover:bg-primary/90 disabled:opacity-50 transition-colors shadow-sm"
+                      className={`inline-flex items-center justify-center gap-2 px-4 py-2 text-white rounded-lg text-sm font-semibold transition-colors shadow-sm disabled:opacity-50 ${
+                        modalPlatform === 'instagram'
+                          ? 'bg-gradient-to-r from-purple-600 via-pink-600 to-rose-600 hover:opacity-90'
+                          : 'bg-primary hover:bg-primary/90 text-primary-foreground'
+                      }`}
                     >
                       {loading && <RefreshCw size={14} className="animate-spin" />}
-                      {loading ? 'Verifying with Google...' : 'Add Channel'}
+                      {loading
+                        ? modalPlatform === 'instagram' ? 'Verifying with Meta...' : 'Verifying with Google...'
+                        : modalPlatform === 'instagram' ? 'Add Instagram Page' : 'Add YouTube Channel'}
                     </button>
                   </div>
                 </div>
@@ -1188,22 +1476,30 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-xs font-medium text-foreground">
-                      Paste Channels (Comma separated per line) *
+                      {modalPlatform === 'instagram' ? 'Paste Instagram Pages (Comma separated per line) *' : 'Paste Channels (Comma separated per line) *'}
                     </label>
                     <span className="text-xs font-semibold text-primary font-mono">
-                      {bulkText.split('\n').filter((l) => l.trim().length > 0).length} channels
+                      {bulkText.split('\n').filter((l) => l.trim().length > 0).length} accounts
                     </span>
                   </div>
                   <textarea
                     rows={7}
                     required
-                    placeholder={`Daily Clips, @DailyClips, clips@gmail.com, whop@gmail.com, Gaming, Client_ID_1, Client_Secret_1, Refresh_Token_1, Active\nTech Hub, @TechHub, tech@gmail.com, whop@gmail.com, Tech, Client_ID_2, Client_Secret_2, Refresh_Token_2, Active`}
+                    placeholder={
+                      modalPlatform === 'instagram'
+                        ? `Daily Reels, @dailyreels, igaccount1@gmail.com, whop@gmail.com, Gaming, EAABw_long_lived_token_1, Active\nTech Hub, @techhub, igaccount2@gmail.com, whop@gmail.com, Tech, EAABw_long_lived_token_2, Active`
+                        : `Daily Clips, @DailyClips, clips@gmail.com, whop@gmail.com, Gaming, Client_ID_1, Client_Secret_1, Refresh_Token_1, Active\nTech Hub, @TechHub, tech@gmail.com, whop@gmail.com, Tech, Client_ID_2, Client_Secret_2, Refresh_Token_2, Active`
+                    }
                     value={bulkText}
                     onChange={(e) => setBulkText(e.target.value)}
                     className="w-full p-3 bg-background border border-input rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring leading-relaxed"
                   />
                   <p className="text-[11px] text-muted-foreground mt-1">
-                    Format: <code className="font-mono">Name, Handler, Channel Email, Whop Email, Niche, Client_ID, Client_Secret, Refresh_Token, Status</code>
+                    {modalPlatform === 'instagram' ? (
+                      <>Format: <code className="font-mono">Name, Handle, Account Email, Whop Email, Niche, Long_Lived_Access_Token, Status, [Optional IG_User_ID]</code></>
+                    ) : (
+                      <>Format: <code className="font-mono">Name, Handler, Channel Email, Whop Email, Niche, Client_ID, Client_Secret, Refresh_Token, Status</code></>
+                    )}
                   </p>
                 </div>
 
@@ -1231,8 +1527,14 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
               <form onSubmit={handleCsvSubmit} className="space-y-4">
                 <div className="flex items-center justify-between bg-muted/30 p-3 rounded-lg border border-border">
                   <div>
-                    <p className="text-xs font-semibold text-foreground">Download CSV Template</p>
-                    <p className="text-[11px] text-muted-foreground">Template includes all 9 fields (including Channel Email & Whop Email) with sample data.</p>
+                    <p className="text-xs font-semibold text-foreground">
+                      Download {modalPlatform === 'instagram' ? 'Instagram' : 'YouTube'} CSV Template
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {modalPlatform === 'instagram'
+                        ? 'Template includes Name, Handle, Account Email, Whop Email, Niche, Meta Access Token, Status, IG User ID.'
+                        : 'Template includes all 9 fields (including Channel Email & Whop Email) with sample data.'}
+                    </p>
                   </div>
                   <button
                     type="button"
@@ -1261,15 +1563,15 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
                 {csvParsed.length > 0 && (
                   <div className="space-y-2">
                     <span className="text-xs font-semibold text-foreground">
-                      Preview ({csvParsed.length} channels ready to verify & import):
+                      Preview ({csvParsed.length} {modalPlatform === 'instagram' ? 'pages' : 'channels'} ready to verify & import):
                     </span>
                     <div className="max-h-40 overflow-y-auto border border-border rounded-lg bg-muted/20 text-xs">
                       <table className="w-full">
                         <thead className="bg-muted/50 border-b border-border text-muted-foreground text-left">
                           <tr>
                             <th className="p-2">Name</th>
-                            <th className="p-2">Handler</th>
-                            <th className="p-2">Channel Email</th>
+                            <th className="p-2">Handle</th>
+                            <th className="p-2">{modalPlatform === 'instagram' ? 'Account Email' : 'Channel Email'}</th>
                             <th className="p-2">Whop Email</th>
                             <th className="p-2">Niche</th>
                             <th className="p-2">Status</th>
@@ -1326,10 +1628,13 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <div>
                 <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
-                  <Edit3 size={18} className="text-primary" /> Edit YouTube Channel
+                  <Edit3 size={18} className="text-primary" />
+                  {editingChannel.platform === 'instagram' ? 'Edit Instagram Page' : 'Edit YouTube Channel'}
                 </h3>
                 <p className="text-xs text-muted-foreground">
-                  Update channel metadata or enter new Google OAuth credentials to re-verify.
+                  {editingChannel.platform === 'instagram'
+                    ? 'Update page metadata or enter a new Meta Access Token to re-verify.'
+                    : 'Update channel metadata or enter new Google OAuth credentials to re-verify.'}
                 </p>
               </div>
               <button
@@ -1353,18 +1658,22 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
               {/* Channel Name & Handler */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">Channel Name *</label>
+                  <label className="block text-xs font-medium text-foreground mb-1">
+                    {editingChannel.platform === 'instagram' ? 'Instagram Page Name *' : 'Channel Name *'}
+                  </label>
                   <input
                     type="text"
                     required
-                    placeholder="e.g. Daily Gaming Clips"
+                    placeholder={editingChannel.platform === 'instagram' ? 'e.g. Daily Tech Reels' : 'e.g. Daily Gaming Clips'}
                     value={editForm.channelName}
                     onChange={(e) => setEditForm({ ...editForm, channelName: e.target.value })}
                     className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">Channels Handler *</label>
+                  <label className="block text-xs font-medium text-foreground mb-1">
+                    {editingChannel.platform === 'instagram' ? 'Instagram Handle *' : 'Channels Handler *'}
+                  </label>
                   <input
                     type="text"
                     required
@@ -1376,10 +1685,12 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
                 </div>
               </div>
 
-              {/* YouTube Email & Whop Email */}
+              {/* Email & Whop Email */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">Channel / YouTube Email *</label>
+                  <label className="block text-xs font-medium text-foreground mb-1">
+                    {editingChannel.platform === 'instagram' ? 'Account Email *' : 'Channel / YouTube Email *'}
+                  </label>
                   <input
                     type="email"
                     required
@@ -1428,68 +1739,119 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
                 </div>
               </div>
 
-              {/* Client ID */}
-              <div>
-                <label className="block text-xs font-medium text-foreground mb-1">Google OAuth Client ID</label>
-                <input
-                  type="text"
-                  placeholder="xxxx.apps.googleusercontent.com"
-                  value={editForm.clientId}
-                  onChange={(e) => setEditForm({ ...editForm, clientId: e.target.value })}
-                  className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring"
-                />
-              </div>
-
-              {/* Client Secret & Refresh Token (Optional for update) */}
-              <div className="bg-muted/30 p-3 rounded-lg border border-border space-y-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                  <Key size={14} className="text-primary" />
-                  <span>Update OAuth Credentials (Optional)</span>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Leave Client Secret & Refresh Token empty if you wish to keep the existing credentials. If provided, they will be verified against Google OAuth.
-                </p>
-
-                <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">New Client Secret</label>
-                  <div className="relative">
+              {editingChannel.platform === 'instagram' ? (
+                <>
+                  {/* Instagram User ID / Business Account ID */}
+                  <div>
+                    <label className="block text-xs font-medium text-foreground mb-1">
+                      Instagram User / Page ID (Optional)
+                    </label>
                     <input
-                      type={showEditSecret ? 'text' : 'password'}
-                      placeholder="Leave blank to keep existing secret"
-                      value={editForm.clientSecret}
-                      onChange={(e) => setEditForm({ ...editForm, clientSecret: e.target.value })}
-                      className="w-full px-3 py-2 pr-10 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+                      type="text"
+                      placeholder="e.g. 17841400... (Leave blank to keep existing or auto-detect)"
+                      value={editForm.clientId}
+                      onChange={(e) => setEditForm({ ...editForm, clientId: e.target.value })}
+                      className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowEditSecret(!showEditSecret)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                    >
-                      {showEditSecret ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </button>
                   </div>
-                </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">New Refresh Token</label>
-                  <div className="relative">
-                    <input
-                      type={showEditToken ? 'text' : 'password'}
-                      placeholder="Leave blank to keep existing token"
-                      value={editForm.refreshToken}
-                      onChange={(e) => setEditForm({ ...editForm, refreshToken: e.target.value })}
-                      className="w-full px-3 py-2 pr-10 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowEditToken(!showEditToken)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                    >
-                      {showEditToken ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </button>
+                  {/* Update Meta Access Token (Optional) */}
+                  <div className="bg-muted/30 p-3 rounded-lg border border-border space-y-3">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                      <Key size={14} className="text-primary" />
+                      <span>Update Meta Access Token (Optional)</span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Leave blank to keep existing access token. If provided, it will be verified with Meta Graph API.
+                    </p>
+
+                    <div>
+                      <label className="block text-xs font-medium text-foreground mb-1">New Meta Long-Lived Access Token</label>
+                      <div className="relative">
+                        <input
+                          type={showEditToken ? 'text' : 'password'}
+                          placeholder="Leave blank to keep existing token"
+                          value={editForm.refreshToken}
+                          onChange={(e) => setEditForm({ ...editForm, refreshToken: e.target.value })}
+                          className="w-full px-3 py-2 pr-10 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowEditToken(!showEditToken)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                        >
+                          {showEditToken ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
+                </>
+              ) : (
+                <>
+                  {/* Client ID */}
+                  <div>
+                    <label className="block text-xs font-medium text-foreground mb-1">Google OAuth Client ID</label>
+                    <input
+                      type="text"
+                      placeholder="xxxx.apps.googleusercontent.com"
+                      value={editForm.clientId}
+                      onChange={(e) => setEditForm({ ...editForm, clientId: e.target.value })}
+                      className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+                    />
+                  </div>
+
+                  {/* Client Secret & Refresh Token (Optional for update) */}
+                  <div className="bg-muted/30 p-3 rounded-lg border border-border space-y-3">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                      <Key size={14} className="text-primary" />
+                      <span>Update OAuth Credentials (Optional)</span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Leave Client Secret & Refresh Token empty if you wish to keep the existing credentials. If provided, they will be verified against Google OAuth.
+                    </p>
+
+                    <div>
+                      <label className="block text-xs font-medium text-foreground mb-1">New Client Secret</label>
+                      <div className="relative">
+                        <input
+                          type={showEditSecret ? 'text' : 'password'}
+                          placeholder="Leave blank to keep existing secret"
+                          value={editForm.clientSecret}
+                          onChange={(e) => setEditForm({ ...editForm, clientSecret: e.target.value })}
+                          className="w-full px-3 py-2 pr-10 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowEditSecret(!showEditSecret)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                        >
+                          {showEditSecret ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-foreground mb-1">New Refresh Token</label>
+                      <div className="relative">
+                        <input
+                          type={showEditToken ? 'text' : 'password'}
+                          placeholder="Leave blank to keep existing token"
+                          value={editForm.refreshToken}
+                          onChange={(e) => setEditForm({ ...editForm, refreshToken: e.target.value })}
+                          className="w-full px-3 py-2 pr-10 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowEditToken(!showEditToken)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                        >
+                          {showEditToken ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
 
               {/* Modal Actions */}
               <div className="flex gap-2 justify-end pt-3 border-t border-border">
