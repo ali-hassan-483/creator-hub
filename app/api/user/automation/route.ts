@@ -111,6 +111,31 @@ export async function POST(req: NextRequest) {
     const body = await req.json()
     const { action, channelIds, campaignId, scheduleConfig } = body
 
+    // Clear inactive / all schedules (does not require channelIds or campaignId)
+    if (action === 'clear_inactive') {
+      await prisma.scheduledAutomation.updateMany({
+        where: { userId },
+        data: { status: 'paused' },
+      })
+      return NextResponse.json({ success: true, message: 'Cleared schedules' })
+    }
+
+    // Cancel (delete) a specific schedule by ID (does not require channelIds or campaignId)
+    if (action === 'cancel_schedule') {
+      const { scheduleId } = body
+      if (!scheduleId) {
+        return NextResponse.json({ error: 'scheduleId is required' }, { status: 400 })
+      }
+      const existing = await prisma.scheduledAutomation.findFirst({
+        where: { id: scheduleId, userId },
+      })
+      if (!existing) {
+        return NextResponse.json({ error: 'Schedule not found' }, { status: 404 })
+      }
+      await prisma.scheduledAutomation.delete({ where: { id: scheduleId } })
+      return NextResponse.json({ success: true, message: 'Schedule cancelled successfully' })
+    }
+
     if (!channelIds || !Array.isArray(channelIds) || channelIds.length === 0) {
       return NextResponse.json({ error: 'Please select at least one channel' }, { status: 400 })
     }
@@ -229,32 +254,6 @@ export async function POST(req: NextRequest) {
         message: `Schedule created successfully! Running ${timesPerDay} time(s) a day for ${repeatDays} days.`,
         scheduleId: schedule.id,
       })
-    }
-
-    // Clear inactive / all schedules
-    if (action === 'clear_inactive') {
-      await prisma.scheduledAutomation.updateMany({
-        where: { userId },
-        data: { status: 'paused' },
-      })
-      return NextResponse.json({ success: true, message: 'Cleared schedules' })
-    }
-
-    // Cancel (delete) a specific schedule by ID
-    if (action === 'cancel_schedule') {
-      const { scheduleId } = body
-      if (!scheduleId) {
-        return NextResponse.json({ error: 'scheduleId is required' }, { status: 400 })
-      }
-      // Verify it belongs to this user
-      const existing = await prisma.scheduledAutomation.findFirst({
-        where: { id: scheduleId, userId },
-      })
-      if (!existing) {
-        return NextResponse.json({ error: 'Schedule not found' }, { status: 404 })
-      }
-      await prisma.scheduledAutomation.delete({ where: { id: scheduleId } })
-      return NextResponse.json({ success: true, message: 'Schedule cancelled successfully' })
     }
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
