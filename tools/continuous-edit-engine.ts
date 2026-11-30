@@ -213,10 +213,10 @@ export async function maintainCampaignClipPool(
 
     // Loop until maxTarget clips reached, checking disk on EVERY iteration
     while (true) {
-      // Re-read exact count from disk to guarantee we NEVER exceed target!
-      currentCount = countEditedClips(campaignId)
+      // Re-read exact count from disk for THIS platform to guarantee we NEVER exceed target!
+      currentCount = countEditedClips(campaignId, platform)
       if (currentCount >= maxTarget) {
-        log(`🎯 Target reached on disk (${currentCount}/${maxTarget} clips). Stopping editing loop.`)
+        log(`🎯 Target reached on disk (${currentCount}/${maxTarget} ${platform} clips). Stopping editing loop.`)
         break
       }
 
@@ -228,8 +228,12 @@ export async function maintainCampaignClipPool(
           select: { status: true, config: true },
         })
         const cCfg = (cCheck?.config || {}) as Record<string, any>
-        if (cCheck?.status !== 'active' || cCfg.editingApproved === false) {
-          log(`⏸️ Auto-editing paused by admin for campaign ${campaignId}. Stopping editing loop immediately.`)
+        const hasPerPlatform = cCfg.editingApprovedYoutube !== undefined || cCfg.editingApprovedInstagram !== undefined
+        const isPlatformApproved = hasPerPlatform
+          ? (platform === 'instagram' ? cCfg.editingApprovedInstagram === true : cCfg.editingApprovedYoutube === true)
+          : (cCfg.editingApproved !== false)
+        if (cCheck?.status !== 'active' || !isPlatformApproved) {
+          log(`⏸️ Auto-editing paused by admin for campaign ${campaignId} [${platform}]. Stopping editing loop immediately.`)
           break
         }
       } catch {}
