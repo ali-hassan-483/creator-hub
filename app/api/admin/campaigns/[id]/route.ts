@@ -109,32 +109,39 @@ export async function DELETE(
     const { id } = params
 
     // Soft disable: set status to 'ended' — all DB records (earnings, tasks, automations) are preserved
-    const campaign = await prisma.campaign.findUnique({ where: { id }, select: { id: true } })
+    const campaign = await prisma.campaign.findUnique({ where: { id }, select: { id: true, config: true } })
     if (!campaign) {
       return NextResponse.json({ error: 'Campaign not found' }, { status: 404 })
     }
 
+    const cfg = (campaign.config || {}) as Record<string, any>
     await prisma.campaign.update({
       where: { id },
-      data: { status: 'ended' },
+      data: {
+        status: 'ended',
+        config: {
+          ...cfg,
+          editingApproved: false,
+          editingApprovedYoutube: false,
+          editingApprovedInstagram: false,
+        },
+      },
     })
 
-    // Delete only disk files: sources/ and clips/ subdirectories to free storage
+    // Delete entire campaign storage directory from VPS disk (sources, assets/resources, transcripts, clips)
     try {
-      const { getSourcesDir, getClipsDir } = await import('@/tools/campaign-processor')
-      const dirsToDelete = [getSourcesDir(id), getClipsDir(id)]
-      for (const dir of dirsToDelete) {
-        try {
-          if (fs.existsSync(dir)) {
-            fs.rmSync(dir, { recursive: true, force: true })
-            console.log(`[Campaign Disable] Removed disk dir: ${dir}`)
-          }
-        } catch (dirErr) {
-          console.warn(`[Campaign Disable] Could not remove ${dir}:`, dirErr)
-        }
+      const { getCampaignDir } = await import('@/tools/campaign-processor')
+      const { activeSetups, activeClipGenerations } = await import('@/lib/setup-tracker')
+      activeSetups.delete(id)
+      activeClipGenerations.delete(id)
+
+      const campaignDir = getCampaignDir(id)
+      if (fs.existsSync(campaignDir)) {
+        fs.rmSync(campaignDir, { recursive: true, force: true })
+        console.log(`[Campaign Disable] Removed entire campaign disk dir: ${campaignDir}`)
       }
     } catch (diskErr) {
-      console.warn(`[Campaign Disable] Could not access storage dirs for ${id}:`, diskErr)
+      console.warn(`[Campaign Disable] Could not remove campaign storage dir for ${id}:`, diskErr)
     }
 
     return NextResponse.json({
