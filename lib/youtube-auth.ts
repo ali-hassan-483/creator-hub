@@ -100,3 +100,24 @@ export async function verifyGoogleRefreshToken(
     }
   }
 }
+
+export function normalizeYoutubeHandle(handle?: string | null): string {
+  if (!handle) return ''
+  return handle.trim().replace(/^@+/, '').toLowerCase()
+}
+
+export function doesYoutubeHandleMatch(
+  userHandle?: string | null,
+  tokenHandle?: string | null
+): { matches: boolean; userNormalized: string; tokenNormalized: string } {
+  const userNormalized = normalizeYoutubeHandle(userHandle)
+  const tokenNormalized = normalizeYoutubeHandle(tokenHandle)
+  if (!userNormalized || !tokenNormalized) {
+    return { matches: false, userNormalized, tokenNormalized }
+  }
+  return {
+    matches: userNormalized === tokenNormalized,
+    userNormalized,
+    tokenNormalized,
+  }
+}

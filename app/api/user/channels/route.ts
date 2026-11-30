@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/lib/auth-helpers'
 import { prisma } from '@/lib/db'
 import { encryptIfPresent, decryptIfPresent } from '@/lib/encryption'
-import { verifyGoogleRefreshToken } from '@/lib/youtube-auth'
+import { verifyGoogleRefreshToken, doesYoutubeHandleMatch } from '@/lib/youtube-auth'
 import { verifyInstagramToken } from '@/lib/instagram-auth'
 import { z } from 'zod'
 
@@ -151,6 +151,18 @@ export async function POST(req: NextRequest) {
             )
           }
 
+          if (verifyRes.channelHandle) {
+            const handleCheck = doesYoutubeHandleMatch(ch.channelHandle, verifyRes.channelHandle)
+            if (!handleCheck.matches) {
+              return NextResponse.json(
+                {
+                  error: `Handle mismatch for "${ch.channelName}": Entered handle "${ch.channelHandle.trim()}" does not match the token's YouTube channel "${verifyRes.channelHandle}" (${verifyRes.channelTitle || verifyRes.channelIdExt || 'YouTube'}).`,
+                },
+                { status: 400 }
+              )
+            }
+          }
+
           preparedList.push({
             userId,
             channelName: ch.channelName.trim(),
@@ -262,6 +274,18 @@ export async function POST(req: NextRequest) {
     const cleanHandle = data.channelHandle.trim().startsWith('@')
       ? data.channelHandle.trim()
       : `@${data.channelHandle.trim()}`
+
+    if (verification.channelHandle) {
+      const handleCheck = doesYoutubeHandleMatch(cleanHandle, verification.channelHandle)
+      if (!handleCheck.matches) {
+        return NextResponse.json(
+          {
+            error: `Handle mismatch! You entered "${cleanHandle}", but this Refresh Token belongs to YouTube channel "${verification.channelHandle}" (${verification.channelTitle || verification.channelIdExt || 'YouTube'}).`,
+          },
+          { status: 400 }
+        )
+      }
+    }
 
     const newChannel = await prisma.channel.create({
       data: {

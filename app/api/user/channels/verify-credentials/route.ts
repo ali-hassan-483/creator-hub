@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/lib/auth-helpers'
-import { verifyGoogleRefreshToken } from '@/lib/youtube-auth'
+import { verifyGoogleRefreshToken, doesYoutubeHandleMatch } from '@/lib/youtube-auth'
 import { verifyInstagramToken } from '@/lib/instagram-auth'
 import { z } from 'zod'
 
 const verifySchema = z.object({
   platform: z.enum(['youtube', 'instagram']).default('youtube'),
+  channelHandle: z.string().optional(),
   clientId: z.string().optional(),
   clientSecret: z.string().optional(),
   refreshToken: z.string().optional(),
@@ -58,12 +59,31 @@ export async function POST(req: NextRequest) {
       )
     }
 
+    if (data.channelHandle && result.channelHandle) {
+      const handleCheck = doesYoutubeHandleMatch(data.channelHandle, result.channelHandle)
+      if (!handleCheck.matches) {
+        return NextResponse.json(
+          {
+            error: `Handle mismatch! Entered "${data.channelHandle.trim()}", but this Refresh Token belongs to "${result.channelHandle}" (${result.channelTitle || result.channelIdExt || 'YouTube'}).`,
+            channelTitle: result.channelTitle,
+            channelIdExt: result.channelIdExt,
+            channelHandle: result.channelHandle,
+            handleMatches: false,
+          },
+          { status: 400 }
+        )
+      }
+    }
+
     return NextResponse.json({
       success: true,
-      message: 'Verified! Refresh token successfully generated with this Client ID & Secret.',
+      message: result.channelHandle
+        ? `Verified! Token matches YouTube channel ${result.channelHandle} (${result.channelTitle || ''}).`
+        : 'Verified! Refresh token successfully generated with this Client ID & Secret.',
       channelTitle: result.channelTitle,
       channelIdExt: result.channelIdExt,
       channelHandle: result.channelHandle,
+      handleMatches: result.channelHandle ? true : null,
     })
   } catch (err: any) {
     if (err.name === 'ZodError') return NextResponse.json({ error: err.errors[0]?.message || 'Validation error' }, { status: 400 })

@@ -88,6 +88,28 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
 
   // CSV state
   const [csvFile, setCsvFile] = useState<File | null>(null)
+
+  // Already-added YouTube handle verification state
+  const [isCheckingHandles, setIsCheckingHandles] = useState(false)
+  const [fixingHandleId, setFixingHandleId] = useState<string | null>(null)
+  const [handleCheckSummary, setHandleCheckSummary] = useState<{
+    total: number
+    matched: number
+    mismatched: number
+    invalid: number
+    noHandle: number
+  } | null>(null)
+  const [handleCheckResults, setHandleCheckResults] = useState<
+    Record<
+      string,
+      {
+        status: 'match' | 'mismatch' | 'invalid_token' | 'no_handle'
+        tokenHandle: string | null
+        tokenTitle: string | null
+        error?: string
+      }
+    >
+  >({})
   const [csvParsed, setCsvParsed] = useState<Array<any>>([])
 
   // Loading & error
@@ -670,6 +692,73 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
     }
   }
 
+  // Verify already-added YouTube channels' refresh tokens against their saved @handles
+  async function handleVerifyAddedHandles() {
+    setIsCheckingHandles(true)
+    try {
+      const selectedYtIds = Array.from(selectedIds).filter((id) =>
+        youtubeChannels.some((c) => c.id === id)
+      )
+      const res = await fetch('/api/user/channels/verify-handles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(selectedYtIds.length > 0 ? { channelIds: selectedYtIds } : {}),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        alert(data.error || 'Failed to verify channel handles')
+        return
+      }
+      const nextMap: Record<string, any> = { ...handleCheckResults }
+      for (const r of data.results || []) {
+        nextMap[r.id] = {
+          status: r.status,
+          tokenHandle: r.tokenHandle,
+          tokenTitle: r.tokenTitle,
+          error: r.error,
+        }
+      }
+      setHandleCheckResults(nextMap)
+      setHandleCheckSummary(data.summary || null)
+    } catch (err: any) {
+      alert(err.message || 'Failed to verify channel handles')
+    } finally {
+      setIsCheckingHandles(false)
+    }
+  }
+
+  // Fix mismatched channel handle to match its token's actual YouTube @handle
+  async function handleFixChannelHandle(channelId: string, tokenHandle: string) {
+    setFixingHandleId(channelId)
+    try {
+      const normalized = tokenHandle.startsWith('@') ? tokenHandle : `@${tokenHandle}`
+      const res = await fetch(`/api/user/channels/${channelId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channelHandle: normalized }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        alert(data.error || 'Failed to update channel handle')
+        return
+      }
+      setChannels((prev) =>
+        prev.map((c) => (c.id === channelId ? { ...c, channelHandle: normalized } : c))
+      )
+      setHandleCheckResults((prev) => ({
+        ...prev,
+        [channelId]: {
+          ...prev[channelId],
+          status: 'match',
+        },
+      }))
+    } catch (err: any) {
+      alert(err.message || 'Failed to update channel handle')
+    } finally {
+      setFixingHandleId(null)
+    }
+  }
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       {/* 4 Metric Summary Cards */}
@@ -820,6 +909,29 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
             </button>
           </div>
 
+          {activePlatform === 'youtube' && youtubeCount > 0 && (
+            <button
+              type="button"
+              onClick={handleVerifyAddedHandles}
+              disabled={isCheckingHandles}
+              className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 transition-colors disabled:opacity-50"
+              title="Check if each YouTube channel's saved @handle matches its Refresh Token's actual YouTube channel"
+            >
+              {isCheckingHandles ? (
+                <RefreshCw size={14} className="animate-spin" />
+              ) : (
+                <ShieldCheck size={14} />
+              )}
+              <span>
+                {isCheckingHandles
+                  ? 'Checking...'
+                  : selectedIds.size > 0
+                  ? `Check Handles (${selectedIds.size})`
+                  : 'Check Token Handles'}
+              </span>
+            </button>
+          )}
+
           <button
             onClick={() => {
               setModalPlatform(activePlatform)
@@ -838,6 +950,42 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
           </button>
         </div>
       </div>
+
+      {/* Handle Verification Summary Banner */}
+      {handleCheckSummary && activePlatform === 'youtube' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl border border-border bg-card shadow-xs text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-semibold text-foreground">
+              Checked {handleCheckSummary.total} YouTube channel(s):
+            </span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold">
+              <CheckCircle2 size={12} /> {handleCheckSummary.matched} Matched
+            </span>
+            {handleCheckSummary.mismatched > 0 && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 font-semibold">
+                <XCircle size={12} /> {handleCheckSummary.mismatched} Mismatched
+              </span>
+            )}
+            {handleCheckSummary.invalid > 0 && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 font-semibold">
+                <AlertTriangle size={12} /> {handleCheckSummary.invalid} Invalid Token
+              </span>
+            )}
+            {handleCheckSummary.noHandle > 0 && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-muted text-muted-foreground font-semibold">
+                {handleCheckSummary.noHandle} No YT @handle
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setHandleCheckSummary(null)}
+            className="text-muted-foreground hover:text-foreground text-xs font-medium"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Main Channels Table / Grid */}
       {/* Bulk Action Bar */}
@@ -957,6 +1105,57 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
                                 </span>
                               )}
                             </div>
+                            {ch.platform !== 'instagram' && handleCheckResults[ch.id] && (() => {
+                              const hc = handleCheckResults[ch.id]
+                              if (hc.status === 'match') {
+                                return (
+                                  <span className="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                                    <CheckCircle2 size={10} /> Token Match
+                                  </span>
+                                )
+                              }
+                              if (hc.status === 'mismatch') {
+                                return (
+                                  <div className="mt-0.5 flex items-center gap-1 flex-wrap">
+                                    <span
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20"
+                                      title={`Refresh token belongs to ${hc.tokenHandle} (${hc.tokenTitle || ''})`}
+                                    >
+                                      <XCircle size={10} /> Token is {hc.tokenHandle}
+                                    </span>
+                                    {hc.tokenHandle && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleFixChannelHandle(ch.id, hc.tokenHandle!)}
+                                        disabled={fixingHandleId === ch.id}
+                                        className="text-[10px] font-semibold text-primary hover:underline disabled:opacity-50"
+                                        title={`Update saved handle to ${hc.tokenHandle}`}
+                                      >
+                                        {fixingHandleId === ch.id ? 'Fixing...' : 'Fix'}
+                                      </button>
+                                    )}
+                                  </div>
+                                )
+                              }
+                              if (hc.status === 'invalid_token') {
+                                return (
+                                  <span
+                                    className="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
+                                    title={hc.error || 'Refresh token invalid'}
+                                  >
+                                    <AlertTriangle size={10} /> Invalid Token
+                                  </span>
+                                )
+                              }
+                              return (
+                                <span
+                                  className="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-medium bg-muted text-muted-foreground"
+                                  title={hc.error || 'No @handle returned by YouTube API'}
+                                >
+                                  No YT @handle
+                                </span>
+                              )
+                            })()}
                           </div>
                         </div>
                       </td>
@@ -1061,6 +1260,43 @@ export function ChannelsClient({ initialChannels, stats: initialStats }: Channel
                       <p className="text-xs text-primary font-mono truncate max-w-[170px]">
                         {ch.channelHandle}
                       </p>
+                      {ch.platform !== 'instagram' && handleCheckResults[ch.id] && (() => {
+                        const hc = handleCheckResults[ch.id]
+                        if (hc.status === 'match') {
+                          return (
+                            <span className="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                              <CheckCircle2 size={10} /> Token Match
+                            </span>
+                          )
+                        }
+                        if (hc.status === 'mismatch') {
+                          return (
+                            <div className="mt-0.5 flex items-center gap-1 flex-wrap">
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+                                <XCircle size={10} /> Token is {hc.tokenHandle}
+                              </span>
+                              {hc.tokenHandle && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleFixChannelHandle(ch.id, hc.tokenHandle!)}
+                                  disabled={fixingHandleId === ch.id}
+                                  className="text-[10px] font-semibold text-primary hover:underline disabled:opacity-50"
+                                >
+                                  {fixingHandleId === ch.id ? 'Fixing...' : 'Fix'}
+                                </button>
+                              )}
+                            </div>
+                          )
+                        }
+                        if (hc.status === 'invalid_token') {
+                          return (
+                            <span className="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                              <AlertTriangle size={10} /> Invalid Token
+                            </span>
+                          )
+                        }
+                        return null
+                      })()}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
