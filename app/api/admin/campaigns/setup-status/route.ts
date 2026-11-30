@@ -31,7 +31,9 @@ async function getClipStatus(
   clipCount: number,
   campaignCfg?: Record<string, any>,
   campaignName?: string,
-  isActive = false
+  isActive = false,
+  ytClipCount = 0,
+  igClipCount = 0,
 ) {
   // If Ready to Post, no video editing needed — clips and titles are ready
   if (campaignCfg?.readyToPost === 'yes') {
@@ -46,23 +48,36 @@ async function getClipStatus(
   }
 
   const editingApproved = campaignCfg?.editingApproved === true
+  const editingApprovedYoutube = campaignCfg?.editingApprovedYoutube === true || editingApproved
+  const editingApprovedInstagram = campaignCfg?.editingApprovedInstagram === true || editingApproved
 
-  // Check if an editing process is already actively running on disk (e.g. in worker-editor)
-  const lockPath = path.join(getCampaignDir(campaignId), '.editing.lock')
+  // Check if an editing process is already actively running on disk (platform-specific or legacy lock)
+  const campaignDir = getCampaignDir(campaignId)
+  const lockPaths = [
+    path.join(campaignDir, '.editing.youtube.lock'),
+    path.join(campaignDir, '.editing.instagram.lock'),
+    path.join(campaignDir, '.editing.lock'), // legacy
+  ]
   let isDiskLockActive = false
   try {
-    if (fs.existsSync(lockPath)) {
-      const stat = fs.statSync(lockPath)
-      if (Date.now() - stat.mtimeMs < 10 * 60 * 1000) {
-        isDiskLockActive = true
+    for (const lockPath of lockPaths) {
+      if (fs.existsSync(lockPath)) {
+        const stat = fs.statSync(lockPath)
+        if (Date.now() - stat.mtimeMs < 10 * 60 * 1000) {
+          isDiskLockActive = true
+          break
+        }
       }
     }
   } catch {}
 
   if (isDiskLockActive) {
+    const progressParts: string[] = []
+    if (editingApprovedYoutube) progressParts.push(`YT:${ytClipCount}/100`)
+    if (editingApprovedInstagram) progressParts.push(`IG:${igClipCount}/100`)
     return {
       clipStatus: 'generating' as const,
-      clipProgress: `⚙️ Generating clips... (${clipCount}/${TARGET_EDITED_CLIPS} ready)`,
+      clipProgress: `⚙️ Generating clips... (${progressParts.join(' · ')})`,
       clipError: null,
       editingApproved: true,
     }
@@ -79,8 +94,11 @@ async function getClipStatus(
     }
   }
 
-  // 🚀 AUTO-RESUME: Only if campaign is active, sources are ready, AND admin has approved/started editing:
-  if (isActive && campaignCfg && editingApproved && clipCount < TARGET_EDITED_CLIPS) {
+  // 🚀 AUTO-RESUME: Only if campaign is active, sources are ready, AND admin has approved/started editing
+  // Check per-platform — resume only if any approved platform is below 100
+  const ytNeedsMore = editingApprovedYoutube && ytClipCount < TARGET_EDITED_CLIPS
+  const igNeedsMore = editingApprovedInstagram && igClipCount < TARGET_EDITED_CLIPS
+  if (isActive && campaignCfg && editingApproved && (ytNeedsMore || igNeedsMore)) {
     const sourcesDir = getSourcesDir(campaignId)
     const hasSources = fs.existsSync(sourcesDir) && fs.readdirSync(sourcesDir).some(f => !f.startsWith('.'))
     if (hasSources && (!activeGen || activeGen.status !== 'error')) {
@@ -89,9 +107,12 @@ async function getClipStatus(
         campaignName: campaignName || 'Campaign',
         niche: campaignCfg.niche || 'general',
       })
+      const progressParts: string[] = []
+      if (editingApprovedYoutube) progressParts.push(`YT:${ytClipCount}/100`)
+      if (editingApprovedInstagram) progressParts.push(`IG:${igClipCount}/100`)
       return {
         clipStatus: 'generating' as const,
-        clipProgress: `⚙️ Generating clips... (${clipCount}/${TARGET_EDITED_CLIPS} ready)`,
+        clipProgress: `⚙️ Generating clips... (${progressParts.join(' · ')})`,
         clipError: null,
         editingApproved: true,
       }
@@ -148,6 +169,8 @@ async function getClipStatus(
       clipProgress: `✅ ${clipCount} clip(s) ready`,
       clipError: null,
       editingApproved,
+      editingApprovedYoutube,
+      editingApprovedInstagram,
     }
   }
 
@@ -165,6 +188,8 @@ async function getClipStatus(
     clipProgress: editingApproved ? 'Queued for auto-editing' : 'Style Confirmation Pending (Click Start Auto-Editing when ready)',
     clipError: null,
     editingApproved,
+    editingApprovedYoutube,
+    editingApprovedInstagram,
   }
 }
 
@@ -213,7 +238,7 @@ export async function GET(req: NextRequest) {
           sourceStatus = 'pending'
         }
 
-        const clipInfo = await getClipStatus(c.id, clipCount, cfg, c.name, c.status === 'active')
+        const clipInfo = await getClipStatus(c.id, clipCount, cfg, c.name, c.status === 'active', ytClipCount, igClipCount)
 
         return {
           campaignId: c.id,
@@ -256,9 +281,9 @@ export async function GET(req: NextRequest) {
     const sourceFiles = fs.existsSync(sourcesDir)
       ? fs.readdirSync(sourcesDir).filter(f => !f.startsWith('.'))
       : []
-    const ytClipCount = countEditedClips(campaignId, 'youtube')
-    const igClipCount = countEditedClips(campaignId, 'instagram')
-    const clipCount = ytClipCount + igClipCount
+    const ytClipCount2 = countEditedClips(campaignId, 'youtube')
+    const igClipCount2 = countEditedClips(campaignId, 'instagram')
+    const clipCount = ytClipCount2 + igClipCount2
 
     let sourceStatus: string
     if (active && active.status === 'downloading') {
@@ -273,7 +298,7 @@ export async function GET(req: NextRequest) {
       sourceStatus = 'pending'
     }
 
-    const clipInfo = await getClipStatus(campaignId, clipCount, cfg, campaign.name, campaign.status === 'active')
+    const clipInfo = await getClipStatus(campaignId, clipCount, cfg, campaign.name, campaign.status === 'active', ytClipCount2, igClipCount2)
 
     return NextResponse.json({
       campaignId,
@@ -283,8 +308,8 @@ export async function GET(req: NextRequest) {
       sourceFiles: sourceFiles.slice(0, 50),
       sourceCount: sourceFiles.length,
       clipCount,
-      ytClipCount,
-      igClipCount,
+      ytClipCount: ytClipCount2,
+      igClipCount: igClipCount2,
       progress: active?.progress || null,
       error: active?.error || null,
       startedAt: active?.startedAt || null,
