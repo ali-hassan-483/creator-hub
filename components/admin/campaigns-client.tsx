@@ -404,7 +404,7 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
       (c.config?.niche && c.config.niche.toLowerCase().includes(search.toLowerCase())) ||
       (c.config?.whopChannelName && c.config.whopChannelName.toLowerCase().includes(search.toLowerCase()))
 
-    const matchesStatus = statusFilter === 'all' ? true : c.status === statusFilter
+    const matchesStatus = statusFilter === 'all' ? c.status !== 'ended' : c.status === statusFilter
     return matchesSearch && matchesStatus
   })
 
@@ -851,27 +851,27 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
     }
   }
 
-  // Disable Campaign (soft delete: status → ended, disk files removed, DB data preserved)
+  // Disable Campaign (soft delete: status → ended, disk files removed, DB data preserved, hidden from default admin view)
   async function handleDelete(id: string) {
     if (!confirm(
-      'Disable this campaign?\n\n' +
+      'Remove this campaign from the admin panel?\n\n' +
       '• Database records (earnings, tasks, automations) will be PRESERVED\n' +
       '• Source videos and clips will be DELETED from VPS disk\n' +
-      '• Campaign will be hidden from users (status → ended)\n' +
-      '• Admin can still see it in this panel\n\n' +
+      '• Campaign will be hidden from users and removed from this list\n\n' +
       'Continue?'
     )) return
     try {
       const res = await fetch(`/api/admin/campaigns/${id}`, { method: 'DELETE' })
       const data = await res.json()
       if (!res.ok) {
-        alert(data.error || 'Failed to disable campaign')
+        alert(data.error || 'Failed to remove campaign')
         return
       }
+      setCampaigns((prev) => prev.map((c) => (c.id === id ? { ...c, status: 'ended' } : c)))
       await refreshCampaigns()
     } catch (err: any) {
       console.error(err)
-      alert(err.message || 'Failed to disable campaign')
+      alert(err.message || 'Failed to remove campaign')
     }
   }
 
