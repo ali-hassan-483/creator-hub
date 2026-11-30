@@ -1845,17 +1845,6 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-foreground mb-1">Default / Fallback CPM ($ / 1,000 Views)</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. 2.50 or $3.00"
-                      value={formData.cpm}
-                      onChange={(e) => setFormData({ ...formData, cpm: e.target.value })}
-                      className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
-
-                  <div>
                     <label className="block text-xs font-medium text-foreground mb-1">Enable Pending Tasks Feature</label>
                     <select
                       value={formData.enablePendingTasks}
@@ -1905,18 +1894,6 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-xs font-medium text-foreground mb-1">Min Views Filter</label>
-                    <input
-                      type="number"
-                      min={0}
-                      placeholder="0"
-                      value={formData.minViews}
-                      onChange={(e) => setFormData({ ...formData, minViews: Number(e.target.value) })}
-                      className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
-
                   <div>
                     <label className="block text-xs font-medium text-foreground mb-1">Min Engagement Rate</label>
                     <input
@@ -2124,17 +2101,6 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">On-Screen Text AI Guide</label>
-                  <textarea
-                    rows={2}
-                    placeholder="e.g. Write a punchy 1-line hook. Leave empty if you do NOT want on-screen text."
-                    value={formData.onScreenTextAiGuide}
-                    onChange={(e) => setFormData({ ...formData, onScreenTextAiGuide: e.target.value })}
-                    className="w-full p-2.5 bg-background border border-input rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-ring"
-                  />
-                </div>
-
-                <div>
                   <label className="block text-xs font-medium text-foreground mb-1">On-screen Max Characters</label>
                   <input
                     type="number"
@@ -2144,29 +2110,6 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                     onChange={(e) => setFormData({ ...formData, onScreenMaxCharacters: Number(e.target.value) })}
                     className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                   />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-xs font-medium text-foreground mb-1">Titles / Post Captions AI Guide</label>
-                    <textarea
-                      rows={2}
-                      placeholder="e.g. Short curiosity-gap title under 60 chars"
-                      value={formData.titlesAiGuide}
-                      onChange={(e) => setFormData({ ...formData, titlesAiGuide: e.target.value })}
-                      className="w-full p-2.5 bg-background border border-input rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-foreground mb-1">Descriptions AI Guide</label>
-                    <textarea
-                      rows={2}
-                      placeholder="e.g. Include channel link, 5 hashtags, and FTC disclosure"
-                      value={formData.descriptionsAiGuide}
-                      onChange={(e) => setFormData({ ...formData, descriptionsAiGuide: e.target.value })}
-                      className="w-full p-2.5 bg-background border border-input rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
                 </div>
 
                 <div>
