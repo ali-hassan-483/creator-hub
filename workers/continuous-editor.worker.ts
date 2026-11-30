@@ -52,12 +52,22 @@ async function runContinuousEditorLoop() {
         }
 
         // Only auto-generate if admin has explicitly approved/started editing for this campaign
-        if (cfg.editingApproved !== true) {
+        // Check per-platform flags (with backward compat for legacy editingApproved)
+        if (cfg.editingApproved !== true && cfg.editingApprovedYoutube !== true && cfg.editingApprovedInstagram !== true) {
           console.log(`[Continuous Editor] Campaign "${campaign.name}" (${campaign.id}): Style confirmation pending (waiting for admin to start auto-editing). Skipping.`)
           continue
         }
 
         for (const platform of platforms) {
+          // Check per-platform approval
+          const isApproved = platform === 'instagram'
+            ? (cfg.editingApprovedInstagram === true || cfg.editingApproved === true)
+            : (cfg.editingApprovedYoutube === true || cfg.editingApproved === true)
+
+          if (!isApproved) {
+            console.log(`[Continuous Editor] Campaign "${campaign.name}" [${platform}]: editing not approved for this platform. Skipping.`)
+            continue
+          }
           const count = countEditedClips(campaign.id, platform)
           if (count >= TARGET_EDITED_CLIPS) {
             console.log(`[Continuous Editor] Campaign "${campaign.name}" (${campaign.id}) [${platform}]: Target pool complete (${count}/${TARGET_EDITED_CLIPS} clips ready). Idle.`)

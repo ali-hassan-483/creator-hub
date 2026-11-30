@@ -16,6 +16,8 @@ interface UserCampaignItem {
   status: 'active' | 'paused' | 'ended' | 'draft'
   minViews: number | null
   availableClips?: number
+  ytClips?: number
+  igClips?: number
   config: any
   createdAt: string
 }
@@ -122,11 +124,34 @@ export function CampaignsCatalogClient({ initialCampaigns }: CampaignsCatalogCli
                 </p>
 
                 <div className="flex flex-wrap items-center gap-2 mt-3.5">
-                  {/* Available Clips Badge */}
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 text-xs font-semibold border border-blue-500/20">
-                    <Film size={13} />
-                    <span>{c.config?.readyToPost === 'yes' ? 'Unlimited' : `${c.availableClips ?? 0} Clips Ready`}</span>
-                  </div>
+                  {/* Available Clips Badge - per platform */}
+                  {c.config?.readyToPost === 'yes' ? (
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 text-xs font-semibold border border-blue-500/20">
+                      <Film size={13} />
+                      <span>Unlimited Clips</span>
+                    </div>
+                  ) : (
+                    <>
+                      {hasYt && (
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-semibold border border-red-500/20">
+                          <Youtube size={13} />
+                          <span>{c.ytClips ?? 0} YT Clips Ready</span>
+                        </div>
+                      )}
+                      {hasIg && (
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-pink-500/10 text-pink-600 dark:text-pink-400 text-xs font-semibold border border-pink-500/20">
+                          <Instagram size={13} />
+                          <span>{c.igClips ?? 0} IG Clips Ready</span>
+                        </div>
+                      )}
+                      {!hasYt && !hasIg && (
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 text-xs font-semibold border border-blue-500/20">
+                          <Film size={13} />
+                          <span>{c.availableClips ?? 0} Clips Ready</span>
+                        </div>
+                      )}
+                    </>
+                  )}
 
                   {/* Min Views Requirement Badge */}
                   {c.minViews && (

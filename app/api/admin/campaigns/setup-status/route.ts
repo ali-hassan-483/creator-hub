@@ -196,7 +196,9 @@ export async function GET(req: NextRequest) {
         const sourceCount = fs.existsSync(sourcesDir)
           ? fs.readdirSync(sourcesDir).filter(f => !f.startsWith('.')).length
           : 0
-        const clipCount = countEditedClips(c.id)
+        const ytClipCount = countEditedClips(c.id, 'youtube')
+        const igClipCount = countEditedClips(c.id, 'instagram')
+        const clipCount = ytClipCount + igClipCount
 
         let sourceStatus: string
         if (active && active.status === 'downloading') {
@@ -219,6 +221,8 @@ export async function GET(req: NextRequest) {
           sourceStatus,
           sourceCount,
           clipCount,
+          ytClipCount,
+          igClipCount,
           setupComplete: setupDone,
           progress: active?.progress || null,
           error: active?.error || null,
@@ -252,7 +256,9 @@ export async function GET(req: NextRequest) {
     const sourceFiles = fs.existsSync(sourcesDir)
       ? fs.readdirSync(sourcesDir).filter(f => !f.startsWith('.'))
       : []
-    const clipCount = countEditedClips(campaignId)
+    const ytClipCount = countEditedClips(campaignId, 'youtube')
+    const igClipCount = countEditedClips(campaignId, 'instagram')
+    const clipCount = ytClipCount + igClipCount
 
     let sourceStatus: string
     if (active && active.status === 'downloading') {
@@ -277,6 +283,8 @@ export async function GET(req: NextRequest) {
       sourceFiles: sourceFiles.slice(0, 50),
       sourceCount: sourceFiles.length,
       clipCount,
+      ytClipCount,
+      igClipCount,
       progress: active?.progress || null,
       error: active?.error || null,
       startedAt: active?.startedAt || null,
@@ -297,7 +305,7 @@ export async function POST(req: NextRequest) {
   try {
     await requireAdmin()
 
-    const { campaignId, force, action } = await req.json()
+    const { campaignId, force, action, platform: actionPlatform } = await req.json()
     if (!campaignId) {
       return NextResponse.json({ error: 'campaignId is required' }, { status: 400 })
     }
@@ -355,7 +363,14 @@ export async function POST(req: NextRequest) {
       }
 
       // Mark editing as approved by admin so background worker can maintain 100 clips
-      const updatedCfg: Record<string, any> = { ...cfg, editingApproved: true }
+      // Support per-platform approval flags (backward compat: also set editingApproved)
+      const normalizedPlatform = (actionPlatform === 'instagram') ? 'instagram' : 'youtube'
+      const updatedCfg: Record<string, any> = {
+        ...cfg,
+        editingApproved: true, // backward compat
+        editingApprovedYoutube: normalizedPlatform === 'youtube' ? true : (cfg.editingApprovedYoutube ?? false),
+        editingApprovedInstagram: normalizedPlatform === 'instagram' ? true : (cfg.editingApprovedInstagram ?? false),
+      }
       await prisma.campaign.update({
         where: { id: campaignId },
         data: { config: updatedCfg },
@@ -377,24 +392,37 @@ export async function POST(req: NextRequest) {
 
     // ── ACTION: Pause Auto-Editing ──────────────────────────────────────────
     if (action === 'pause_editing') {
-      const updatedCfg: Record<string, any> = { ...cfg, editingApproved: false }
+      const normalizedPlatform = (actionPlatform === 'instagram') ? 'instagram' : 'youtube'
+      const updatedCfg: Record<string, any> = {
+        ...cfg,
+        // Per-platform flags
+        editingApprovedYoutube: normalizedPlatform === 'youtube' ? false : (cfg.editingApprovedYoutube ?? true),
+        editingApprovedInstagram: normalizedPlatform === 'instagram' ? false : (cfg.editingApprovedInstagram ?? true),
+      }
+      // Only set legacy editingApproved=false if BOTH platforms are paused
+      updatedCfg.editingApproved = (updatedCfg.editingApprovedYoutube || updatedCfg.editingApprovedInstagram)
       await prisma.campaign.update({
         where: { id: campaignId },
         data: { config: updatedCfg },
       })
       activeClipGenerations.delete(campaignId)
 
-      // Remove .editing.lock so active loop stops cleanly
+      // Remove platform-specific lock file
       try {
-        const lockPath = path.join(getCampaignDir(campaignId), '.editing.lock')
+        const lockPath = path.join(getCampaignDir(campaignId), `.editing.${normalizedPlatform}.lock`)
         if (fs.existsSync(lockPath)) fs.unlinkSync(lockPath)
+        // Also remove legacy lock
+        const legacyLock = path.join(getCampaignDir(campaignId), '.editing.lock')
+        if (fs.existsSync(legacyLock)) fs.unlinkSync(legacyLock)
       } catch {}
 
       return NextResponse.json({
-        message: 'Auto-editing paused. Background clip generation stopped.',
+        message: `Auto-editing paused for ${normalizedPlatform}. Background clip generation stopped.`,
         status: 'paused',
         campaignId,
-        editingApproved: false,
+        editingApproved: updatedCfg.editingApproved,
+        editingApprovedYoutube: updatedCfg.editingApprovedYoutube,
+        editingApprovedInstagram: updatedCfg.editingApprovedInstagram,
       })
     }
 

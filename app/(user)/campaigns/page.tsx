@@ -37,7 +37,9 @@ export default async function UserCampaignsPage() {
     status: c.status,
     minViews: c.minViews,
     config: c.config,
-    availableClips: countEditedClips(c.id),
+    availableClips: countEditedClips(c.id, 'youtube') + countEditedClips(c.id, 'instagram'),
+    ytClips: countEditedClips(c.id, 'youtube'),
+    igClips: countEditedClips(c.id, 'instagram'),
     createdAt: c.createdAt.toISOString(),
   }))
 

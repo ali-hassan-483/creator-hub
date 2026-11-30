@@ -179,11 +179,15 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
     progress: string | null
     sourceCount: number
     clipCount: number
+    ytClipCount?: number
+    igClipCount?: number
     error: string | null
     clipStatus: 'generating' | 'queued' | 'ready' | 'error' | 'pending'
     clipProgress: string | null
     clipError: string | null
     editingApproved?: boolean
+    editingApprovedYoutube?: boolean
+    editingApprovedInstagram?: boolean
   }>>({})
 
   // Poll setup statuses every 5 seconds
@@ -202,11 +206,15 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
               progress: s.progress,
               sourceCount: s.sourceCount ?? 0,
               clipCount: s.clipCount ?? 0,
+              ytClipCount: s.ytClipCount ?? 0,
+              igClipCount: s.igClipCount ?? 0,
               error: s.error,
               clipStatus: s.clipStatus || 'pending',
               clipProgress: s.clipProgress,
               clipError: s.clipError,
               editingApproved: s.editingApproved === true,
+              editingApprovedYoutube: s.editingApprovedYoutube === true,
+              editingApprovedInstagram: s.editingApprovedInstagram === true,
             }
           }
           setSetupStatuses(map)
@@ -242,40 +250,46 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
     } catch {}
   }
 
-  async function handleGenerateClips(campaignId: string) {
+  async function handleGenerateClips(campaignId: string, platform?: 'youtube' | 'instagram') {
     try {
       await fetch('/api/admin/campaigns/setup-status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ campaignId, action: 'generate_clips' }),
+        body: JSON.stringify({ campaignId, action: 'generate_clips', platform: platform || 'youtube' }),
       })
       setSetupStatuses((prev) => ({
         ...prev,
         [campaignId]: {
           ...prev[campaignId],
           editingApproved: true,
+          ...(platform === 'instagram'
+            ? { editingApprovedInstagram: true }
+            : { editingApprovedYoutube: true }),
           clipStatus: 'generating',
-          clipProgress: '⚙️ Starting auto-editing (Target: 100 clips)...',
+          clipProgress: `⚙️ Starting auto-editing${platform ? ` (${platform.toUpperCase()})` : ''} (Target: 100 clips)...`,
           clipError: null,
         },
       }))
     } catch {}
   }
 
-  async function handlePauseEditing(campaignId: string) {
+  async function handlePauseEditing(campaignId: string, platform?: 'youtube' | 'instagram') {
     try {
       await fetch('/api/admin/campaigns/setup-status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ campaignId, action: 'pause_editing' }),
+        body: JSON.stringify({ campaignId, action: 'pause_editing', platform: platform || 'youtube' }),
       })
       setSetupStatuses((prev) => ({
         ...prev,
         [campaignId]: {
           ...prev[campaignId],
+          ...(platform === 'instagram'
+            ? { editingApprovedInstagram: false }
+            : { editingApprovedYoutube: false }),
           editingApproved: false,
           clipStatus: 'pending',
-          clipProgress: 'Auto-editing paused by admin',
+          clipProgress: `Auto-editing paused${platform ? ` (${platform.toUpperCase()})` : ''} by admin`,
           clipError: null,
         },
       }))
@@ -1194,149 +1208,163 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
 
                               {/* Row 2: Clip Generation Status */}
                               <div className="pt-1.5 border-t border-border/50">
-                                <div className="flex items-center justify-between text-[10px] text-muted-foreground mb-0.5">
-                                  <span className="font-semibold uppercase tracking-wider text-[9px]">Clips Pool</span>
-                                  <span className="font-mono text-[10px] font-bold">
-                                    {isReadyToPost ? 'Unlimited' : `${ss.clipCount ?? c.availableClips ?? 0}/100`}
-                                  </span>
-                                </div>
-                                {ss.clipStatus === 'generating' && (
-                                  <div className="space-y-1">
-                                    <div className="flex items-center justify-between">
-                                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 animate-pulse">
-                                        <Loader2 size={10} className="animate-spin" />
-                                        <span>Auto-Editing...</span>
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => handlePauseEditing(c.id)}
-                                        className="text-[10px] text-amber-600 hover:text-amber-700 dark:text-amber-400 font-semibold hover:underline"
-                                        title="Pause auto-editing"
-                                      >
-                                        ⏸ Pause
-                                      </button>
-                                    </div>
-                                    {ss.clipProgress && (
-                                      <p className="text-[9px] text-muted-foreground truncate max-w-[180px]" title={ss.clipProgress}>
-                                        {ss.clipProgress}
-                                      </p>
-                                    )}
-                                  </div>
-                                )}
-                                {ss.clipStatus === 'queued' && (
-                                  <div className="flex items-center justify-between">
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
-                                      <Clock size={10} />
-                                      <span>Queued</span>
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => handlePauseEditing(c.id)}
-                                      className="text-[10px] text-amber-600 hover:text-amber-700 dark:text-amber-400 font-semibold hover:underline"
-                                    >
-                                      ⏸ Pause
-                                    </button>
-                                  </div>
-                                )}
-                                {ss.clipStatus === 'ready' && (
-                                  <div className="space-y-1">
-                                    <div className="flex items-center justify-between">
-                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                                        <CheckCircle2 size={10} />
-                                        <span>
-                                          {isReadyToPost
-                                            ? 'Ready to Post (Unlimited)'
-                                            : `${ss.editingApproved ? 'Auto-Editing Active' : 'Ready'} (${ss.clipCount ?? c.availableClips ?? 0})`}
+                                {(() => {
+                                  const campaignPlatforms = getCampaignPlatforms(c.config || {})
+                                  const hasYt = campaignPlatforms.includes('youtube')
+                                  const hasIg = campaignPlatforms.includes('instagram')
+                                  const ytCount = ss.ytClipCount ?? 0
+                                  const igCount = ss.igClipCount ?? 0
+                                  const totalCount = ss.clipCount ?? c.availableClips ?? 0
+
+                                  return (
+                                    <>
+                                      <div className="flex items-center justify-between text-[10px] text-muted-foreground mb-0.5">
+                                        <span className="font-semibold uppercase tracking-wider text-[9px]">Clips Pool</span>
+                                        <span className="font-mono text-[10px] font-bold">
+                                          {isReadyToPost ? 'Unlimited' : (
+                                            (hasYt && hasIg)
+                                              ? `YT:${ytCount} IG:${igCount}`
+                                              : `${totalCount}/100`
+                                          )}
                                         </span>
-                                      </span>
-                                      {ss.editingApproved ? (
+                                      </div>
+                                      {ss.clipStatus === 'generating' && (
+                                        <div className="space-y-1">
+                                          <div className="flex items-center justify-between">
+                                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 animate-pulse">
+                                              <Loader2 size={10} className="animate-spin" />
+                                              <span>Auto-Editing...</span>
+                                            </span>
+                                            <div className="flex items-center gap-1">
+                                              {hasYt && <button type="button" onClick={() => handlePauseEditing(c.id, 'youtube')} className="text-[9px] text-amber-600 hover:text-amber-700 dark:text-amber-400 font-semibold hover:underline" title="Pause YT editing">⏸ YT</button>}
+                                              {hasIg && <button type="button" onClick={() => handlePauseEditing(c.id, 'instagram')} className="text-[9px] text-pink-600 hover:text-pink-700 dark:text-pink-400 font-semibold hover:underline" title="Pause IG editing">⏸ IG</button>}
+                                            </div>
+                                          </div>
+                                          {ss.clipProgress && (
+                                            <p className="text-[9px] text-muted-foreground truncate max-w-[180px]" title={ss.clipProgress}>
+                                              {ss.clipProgress}
+                                            </p>
+                                          )}
+                                        </div>
+                                      )}
+                                      {ss.clipStatus === 'queued' && (
+                                        <div className="flex items-center justify-between">
+                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
+                                            <Clock size={10} />
+                                            <span>Queued</span>
+                                          </span>
+                                          <div className="flex items-center gap-1">
+                                            {hasYt && <button type="button" onClick={() => handlePauseEditing(c.id, 'youtube')} className="text-[9px] text-amber-600 hover:text-amber-700 dark:text-amber-400 font-semibold hover:underline">⏸ YT</button>}
+                                            {hasIg && <button type="button" onClick={() => handlePauseEditing(c.id, 'instagram')} className="text-[9px] text-pink-600 hover:text-pink-700 dark:text-pink-400 font-semibold hover:underline">⏸ IG</button>}
+                                          </div>
+                                        </div>
+                                      )}
+                                      {ss.clipStatus === 'ready' && (
+                                        <div className="space-y-1">
+                                          <div className="flex items-center justify-between flex-wrap gap-0.5">
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                                              <CheckCircle2 size={10} />
+                                              <span>
+                                                {isReadyToPost
+                                                  ? 'Ready to Post (Unlimited)'
+                                                  : `${ss.editingApproved ? 'Auto-Editing Active' : 'Ready'} (${totalCount})`}
+                                              </span>
+                                            </span>
+                                            <div className="flex items-center gap-1">
+                                              {hasYt && (ss.editingApprovedYoutube ?? ss.editingApproved) ? (
+                                                <button type="button" onClick={() => handlePauseEditing(c.id, 'youtube')} className="text-[9px] text-amber-600 hover:text-amber-700 dark:text-amber-400 font-semibold hover:underline" title="Pause YT auto-editing">⏸ YT</button>
+                                              ) : hasYt ? (
+                                                <button type="button" onClick={() => handleGenerateClips(c.id, 'youtube')} className="text-[9px] bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-1.5 py-0.5 rounded shadow-xs transition-colors" title="Start YouTube auto-editing">▶ YT</button>
+                                              ) : null}
+                                              {hasIg && (ss.editingApprovedInstagram ?? ss.editingApproved) ? (
+                                                <button type="button" onClick={() => handlePauseEditing(c.id, 'instagram')} className="text-[9px] text-pink-600 hover:text-pink-700 dark:text-pink-400 font-semibold hover:underline" title="Pause IG auto-editing">⏸ IG</button>
+                                              ) : hasIg ? (
+                                                <button type="button" onClick={() => handleGenerateClips(c.id, 'instagram')} className="text-[9px] bg-pink-600 hover:bg-pink-700 text-white font-bold px-1.5 py-0.5 rounded shadow-xs transition-colors" title="Start Instagram auto-editing">▶ IG</button>
+                                              ) : null}
+                                            </div>
+                                          </div>
+                                        </div>
+                                      )}
+                                      {ss.clipStatus === 'error' && (
+                                        <div className="space-y-0.5">
+                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-destructive/10 text-destructive border border-destructive/20" title={ss.clipError || ''}>
+                                            <CircleAlert size={10} />
+                                            <span>Error</span>
+                                          </span>
+                                          {ss.clipError && (
+                                            <p className="text-[10px] text-destructive truncate max-w-[170px]" title={ss.clipError}>
+                                              {ss.clipError}
+                                            </p>
+                                          )}
+                                          <div className="flex items-center gap-1">
+                                            {hasYt && <button type="button" onClick={() => handleGenerateClips(c.id, 'youtube')} className="text-[9px] text-primary font-semibold hover:underline">↻ YT</button>}
+                                            {hasIg && <button type="button" onClick={() => handleGenerateClips(c.id, 'instagram')} className="text-[9px] text-pink-600 font-semibold hover:underline">↻ IG</button>}
+                                          </div>
+                                        </div>
+                                      )}
+                                      {ss.clipStatus === 'pending' && (
+                                        <div className="space-y-1">
+                                          <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                                              <Clock size={10} />
+                                              <span>Style Pending</span>
+                                            </span>
+                                            {ss.sourceCount > 0 && (
+                                              <div className="flex items-center gap-1">
+                                                {hasYt && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleGenerateClips(c.id, 'youtube')}
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold shadow-xs transition-colors"
+                                                    title="Start YouTube auto-editing"
+                                                  >
+                                                    ▶ YT Auto-100
+                                                  </button>
+                                                )}
+                                                {hasIg && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleGenerateClips(c.id, 'instagram')}
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-pink-600 hover:bg-pink-700 text-white text-[10px] font-bold shadow-xs transition-colors"
+                                                    title="Start Instagram auto-editing"
+                                                  >
+                                                    ▶ IG Auto-100
+                                                  </button>
+                                                )}
+                                              </div>
+                                            )}
+                                          </div>
+                                          <p className="text-[9px] text-muted-foreground">
+                                            Sandbox mein test karein, phir yahan se auto-editing start karein.
+                                          </p>
+                                        </div>
+                                      )}
+
+                                      {!isReadyToPost && totalCount > 100 && (
                                         <button
                                           type="button"
-                                          onClick={() => handlePauseEditing(c.id)}
-                                          className="text-[9px] text-amber-600 hover:text-amber-700 dark:text-amber-400 font-semibold hover:underline"
-                                          title="Pause auto-editing"
+                                          onClick={() => handlePruneExcessClips(c.id)}
+                                          disabled={isPruning[c.id]}
+                                          className="text-[9px] text-orange-500 hover:text-orange-700 hover:underline pt-1 block font-semibold disabled:opacity-50"
+                                          title={`Prune ${totalCount - 100} excess clips back to 100`}
                                         >
-                                          ⏸ Pause
-                                        </button>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          onClick={() => handleGenerateClips(c.id)}
-                                          className="text-[10px] bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-2 py-0.5 rounded shadow-xs transition-colors"
-                                          title="Start auto-editing (Target: 100 clips)"
-                                        >
-                                          ▶ Auto-100
+                                          {isPruning[c.id] ? '⏳ Pruning...' : `✂️ Prune to 100 (${totalCount - 100} excess)`}
                                         </button>
                                       )}
-                                    </div>
-                                  </div>
-                                )}
-                                {ss.clipStatus === 'error' && (
-                                  <div className="space-y-0.5">
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-destructive/10 text-destructive border border-destructive/20" title={ss.clipError || ''}>
-                                      <CircleAlert size={10} />
-                                      <span>Error</span>
-                                    </span>
-                                    {ss.clipError && (
-                                      <p className="text-[10px] text-destructive truncate max-w-[170px]" title={ss.clipError}>
-                                        {ss.clipError}
-                                      </p>
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={() => handleGenerateClips(c.id)}
-                                      className="text-[10px] text-primary font-semibold hover:underline block"
-                                    >
-                                      ↻ Retry Editing
-                                    </button>
-                                  </div>
-                                )}
-                                {ss.clipStatus === 'pending' && (
-                                  <div className="space-y-1">
-                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
-                                        <Clock size={10} />
-                                        <span>Style Pending</span>
-                                      </span>
-                                      {ss.sourceCount > 0 && (
+
+                                      {(ss.sourceCount > 0 || totalCount > 0) && (
                                         <button
                                           type="button"
-                                          onClick={() => handleGenerateClips(c.id)}
-                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold shadow-xs transition-colors"
-                                          title="Confirm style in Sandbox, then click to auto-generate 100 clips."
+                                          onClick={() => setDeleteDataModalCampaign(c)}
+                                          className="text-[9px] text-rose-500 hover:text-rose-700 hover:underline pt-1 block font-medium"
+                                          title="Delete clips, transcripts, and source videos from VPS"
                                         >
-                                          ▶ Start Auto-Editing
+                                          🗑 Delete clips & sources
                                         </button>
                                       )}
-                                    </div>
-                                    <p className="text-[9px] text-muted-foreground">
-                                      Sandbox mein test karein, phir yahan se auto-editing start karein.
-                                    </p>
-                                  </div>
-                                )}
-
-                                {!isReadyToPost && (ss.clipCount ?? c.availableClips ?? 0) > 100 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handlePruneExcessClips(c.id)}
-                                    disabled={isPruning[c.id]}
-                                    className="text-[9px] text-orange-500 hover:text-orange-700 hover:underline pt-1 block font-semibold disabled:opacity-50"
-                                    title={`Prune ${(ss.clipCount ?? c.availableClips ?? 0) - 100} excess clips back to 100`}
-                                  >
-                                    {isPruning[c.id] ? '⏳ Pruning...' : `✂️ Prune to 100 (${(ss.clipCount ?? c.availableClips ?? 0) - 100} excess)`}
-                                  </button>
-                                )}
-
-                                {(ss.sourceCount > 0 || (ss.clipCount ?? c.availableClips ?? 0) > 0) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setDeleteDataModalCampaign(c)}
-                                    className="text-[9px] text-rose-500 hover:text-rose-700 hover:underline pt-1 block font-medium"
-                                    title="Delete clips, transcripts, and source videos from VPS"
-                                  >
-                                    🗑 Delete clips & sources
-                                  </button>
-                                )}
+                                    </>
+                                  )
+                                })()}
                               </div>
                             </div>
                           )
@@ -1380,14 +1408,44 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                       {/* Actions */}
                       <td className="px-5 py-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          {/* Available Clips Badge in Admin */}
-                          <span
-                            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20"
-                            title={isReadyToPost ? "Ready to post campaign: unlimited clips" : "Total edited clips ready for submission"}
-                          >
-                            <Film size={12} />
-                            <span>{isReadyToPost ? 'Unlimited' : `${liveClipCount} Clips`}</span>
-                          </span>
+                          {/* Available Clips Badge in Admin - per-platform */}
+                          {isReadyToPost ? (
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20"
+                              title="Ready to post campaign: unlimited clips"
+                            >
+                              <Film size={12} />
+                              <span>Unlimited</span>
+                            </span>
+                          ) : (() => {
+                            const ss = setupStatuses[c.id]
+                            const campaignPlatforms = getCampaignPlatforms(c.config || {})
+                            const hasYt = campaignPlatforms.includes('youtube')
+                            const hasIg = campaignPlatforms.includes('instagram')
+                            if (hasYt && hasIg && ss) {
+                              return (
+                                <div className="flex items-center gap-1">
+                                  <span className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20" title="YouTube clips ready">
+                                    <Film size={11} />
+                                    <span>YT:{ss.ytClipCount ?? 0}</span>
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md bg-pink-500/10 text-pink-600 dark:text-pink-400 border border-pink-500/20" title="Instagram clips ready">
+                                    <Film size={11} />
+                                    <span>IG:{ss.igClipCount ?? 0}</span>
+                                  </span>
+                                </div>
+                              )
+                            }
+                            return (
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20"
+                                title="Total edited clips ready for submission"
+                              >
+                                <Film size={12} />
+                                <span>{liveClipCount} Clips</span>
+                              </span>
+                            )
+                          })()}
 
                           <button
                             onClick={() => handleOpenUploadModal(c)}
