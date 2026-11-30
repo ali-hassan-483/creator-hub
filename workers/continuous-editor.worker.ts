@@ -58,11 +58,13 @@ async function runContinuousEditorLoop() {
           continue
         }
 
+        const hasPerPlatformFlags = cfg.editingApprovedYoutube !== undefined || cfg.editingApprovedInstagram !== undefined
+
         for (const platform of platforms) {
           // Check per-platform approval
-          const isApproved = platform === 'instagram'
-            ? (cfg.editingApprovedInstagram === true || cfg.editingApproved === true)
-            : (cfg.editingApprovedYoutube === true || cfg.editingApproved === true)
+          const isApproved = hasPerPlatformFlags
+            ? (platform === 'instagram' ? cfg.editingApprovedInstagram === true : cfg.editingApprovedYoutube === true)
+            : (cfg.editingApproved === true)
 
           if (!isApproved) {
             console.log(`[Continuous Editor] Campaign "${campaign.name}" [${platform}]: editing not approved for this platform. Skipping.`)

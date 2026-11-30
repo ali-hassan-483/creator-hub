@@ -25,48 +25,58 @@ export function getClipGenTracker() {
 }
 
 /**
- * Trigger background clip generation using maintainCampaignClipPool
+ * Trigger background clip generation using maintainCampaignClipPool for a specific platform
  */
-export function triggerClipGeneration(campaignId: string, cfg: Record<string, any>) {
-  const existing = activeClipGenerations.get(campaignId)
+export function triggerClipGeneration(
+  campaignId: string,
+  cfg: Record<string, any>,
+  platform: 'youtube' | 'instagram' = 'youtube'
+) {
+  const key = `${campaignId}:${platform}`
+  const existing = activeClipGenerations.get(key)
   if (existing && existing.status === 'generating') {
     return false
   }
 
-  activeClipGenerations.set(campaignId, {
+  activeClipGenerations.set(key, {
     status: 'generating',
-    progress: '⚙️ Starting clip generation engine...',
+    progress: `⚙️ Starting ${platform.toUpperCase()} clip generation engine...`,
     startedAt: Date.now(),
   })
 
-  maintainCampaignClipPool(campaignId, cfg, (progress) => {
-    const entry = activeClipGenerations.get(campaignId)
-    if (entry) {
-      entry.progress = progress.lastMessage || `⚙️ Rendering clips (${progress.currentClips}/${progress.targetClips})...`
-      if (progress.status === 'completed') {
-        entry.status = 'completed'
-      } else if (progress.status === 'error') {
-        entry.status = 'error'
-        entry.error = progress.lastMessage
+  maintainCampaignClipPool(
+    campaignId,
+    cfg,
+    (progress) => {
+      const entry = activeClipGenerations.get(key)
+      if (entry) {
+        entry.progress = progress.lastMessage || `⚙️ [${platform.toUpperCase()}] Rendering clips (${progress.currentClips}/${progress.targetClips})...`
+        if (progress.status === 'completed') {
+          entry.status = 'completed'
+        } else if (progress.status === 'error') {
+          entry.status = 'error'
+          entry.error = progress.lastMessage
+        }
       }
-    }
-  })
+    },
+    platform
+  )
     .then((count) => {
-      activeClipGenerations.set(campaignId, {
+      activeClipGenerations.set(key, {
         status: 'completed',
-        progress: `✅ ${count} clips ready in pool!`,
-        startedAt: activeClipGenerations.get(campaignId)?.startedAt || Date.now(),
+        progress: `✅ [${platform.toUpperCase()}] ${count} clips ready in pool!`,
+        startedAt: activeClipGenerations.get(key)?.startedAt || Date.now(),
       })
-      console.log(`[ClipGen] ✅ Campaign ${campaignId} generated ${count} clips`)
+      console.log(`[ClipGen:${platform}] ✅ Campaign ${campaignId} generated ${count} clips`)
     })
     .catch((err) => {
-      activeClipGenerations.set(campaignId, {
+      activeClipGenerations.set(key, {
         status: 'error',
-        progress: `❌ Clip generation error: ${err.message}`,
-        startedAt: activeClipGenerations.get(campaignId)?.startedAt || Date.now(),
+        progress: `❌ [${platform.toUpperCase()}] Clip generation error: ${err.message}`,
+        startedAt: activeClipGenerations.get(key)?.startedAt || Date.now(),
         error: err.message,
       })
-      console.error(`[ClipGen] ❌ Campaign ${campaignId} clip gen failed:`, err.message)
+      console.error(`[ClipGen:${platform}] ❌ Campaign ${campaignId} clip gen failed:`, err.message)
     })
 
   return true

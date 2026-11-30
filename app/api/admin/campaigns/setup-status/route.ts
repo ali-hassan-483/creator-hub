@@ -48,8 +48,15 @@ async function getClipStatus(
   }
 
   const editingApproved = campaignCfg?.editingApproved === true
-  const editingApprovedYoutube = campaignCfg?.editingApprovedYoutube === true || editingApproved
-  const editingApprovedInstagram = campaignCfg?.editingApprovedInstagram === true || editingApproved
+  const hasPerPlatformFlags =
+    campaignCfg?.editingApprovedYoutube !== undefined ||
+    campaignCfg?.editingApprovedInstagram !== undefined
+  const editingApprovedYoutube = hasPerPlatformFlags
+    ? campaignCfg?.editingApprovedYoutube === true
+    : editingApproved
+  const editingApprovedInstagram = hasPerPlatformFlags
+    ? campaignCfg?.editingApprovedInstagram === true
+    : editingApproved
 
   // Check if an editing process is already actively running on disk (platform-specific or legacy lock)
   const campaignDir = getCampaignDir(campaignId)
@@ -77,20 +84,29 @@ async function getClipStatus(
     if (editingApprovedInstagram) progressParts.push(`IG:${igClipCount}/100`)
     return {
       clipStatus: 'generating' as const,
-      clipProgress: `⚙️ Generating clips... (${progressParts.join(' · ')})`,
+      clipProgress: `⚙️ Generating clips... (${progressParts.join(' · ') || `${clipCount}/100`})`,
       clipError: null,
       editingApproved: true,
+      editingApprovedYoutube,
+      editingApprovedInstagram,
     }
   }
 
-  // Check active in-memory clip generation first
-  const activeGen = activeClipGenerations.get(campaignId)
-  if (activeGen && activeGen.status === 'generating') {
+  // Check active in-memory clip generation first (per-platform keys)
+  const activeYtGen = activeClipGenerations.get(`${campaignId}:youtube`) || activeClipGenerations.get(campaignId)
+  const activeIgGen = activeClipGenerations.get(`${campaignId}:instagram`)
+  if ((activeYtGen && activeYtGen.status === 'generating') || (activeIgGen && activeIgGen.status === 'generating')) {
+    const activeMsg =
+      (activeIgGen?.status === 'generating' ? activeIgGen.progress : null) ||
+      (activeYtGen?.status === 'generating' ? activeYtGen.progress : null) ||
+      `⚙️ Generating clips... (YT:${ytClipCount}/100 · IG:${igClipCount}/100)`
     return {
       clipStatus: 'generating' as const,
-      clipProgress: activeGen.progress || `⚙️ Generating clips... (${clipCount} ready so far)`,
+      clipProgress: activeMsg,
       clipError: null,
       editingApproved: true,
+      editingApprovedYoutube,
+      editingApprovedInstagram,
     }
   }
 
@@ -98,33 +114,52 @@ async function getClipStatus(
   // Check per-platform — resume only if any approved platform is below 100
   const ytNeedsMore = editingApprovedYoutube && ytClipCount < TARGET_EDITED_CLIPS
   const igNeedsMore = editingApprovedInstagram && igClipCount < TARGET_EDITED_CLIPS
-  if (isActive && campaignCfg && editingApproved && (ytNeedsMore || igNeedsMore)) {
+  if (isActive && campaignCfg && (ytNeedsMore || igNeedsMore)) {
     const sourcesDir = getSourcesDir(campaignId)
     const hasSources = fs.existsSync(sourcesDir) && fs.readdirSync(sourcesDir).some(f => !f.startsWith('.'))
-    if (hasSources && (!activeGen || activeGen.status !== 'error')) {
-      triggerClipGeneration(campaignId, {
-        ...campaignCfg,
-        campaignName: campaignName || 'Campaign',
-        niche: campaignCfg.niche || 'general',
-      })
-      const progressParts: string[] = []
-      if (editingApprovedYoutube) progressParts.push(`YT:${ytClipCount}/100`)
-      if (editingApprovedInstagram) progressParts.push(`IG:${igClipCount}/100`)
-      return {
-        clipStatus: 'generating' as const,
-        clipProgress: `⚙️ Generating clips... (${progressParts.join(' · ')})`,
-        clipError: null,
-        editingApproved: true,
+    if (hasSources) {
+      let triggered = false
+      if (ytNeedsMore && (!activeYtGen || activeYtGen.status !== 'error')) {
+        triggerClipGeneration(campaignId, {
+          ...campaignCfg,
+          campaignName: campaignName || 'Campaign',
+          niche: campaignCfg.niche || 'general',
+        }, 'youtube')
+        triggered = true
+      }
+      if (igNeedsMore && (!activeIgGen || activeIgGen.status !== 'error')) {
+        triggerClipGeneration(campaignId, {
+          ...campaignCfg,
+          campaignName: campaignName || 'Campaign',
+          niche: campaignCfg.niche || 'general',
+        }, 'instagram')
+        triggered = true
+      }
+      if (triggered) {
+        const progressParts: string[] = []
+        if (editingApprovedYoutube) progressParts.push(`YT:${ytClipCount}/100`)
+        if (editingApprovedInstagram) progressParts.push(`IG:${igClipCount}/100`)
+        return {
+          clipStatus: 'generating' as const,
+          clipProgress: `⚙️ Generating clips... (${progressParts.join(' · ')})`,
+          clipError: null,
+          editingApproved: true,
+          editingApprovedYoutube,
+          editingApprovedInstagram,
+        }
       }
     }
   }
 
+  const activeGen = activeYtGen || activeIgGen
   if (activeGen && activeGen.status === 'error' && clipCount === 0) {
     return {
       clipStatus: 'error' as const,
       clipProgress: null,
       clipError: activeGen.error || 'Clip generation failed',
       editingApproved,
+      editingApprovedYoutube,
+      editingApprovedInstagram,
     }
   }
 
@@ -376,20 +411,9 @@ export async function POST(req: NextRequest) {
         }, { status: 400 })
       }
 
-      const existingClips = countEditedClips(campaignId)
-      if (existingClips >= TARGET_EDITED_CLIPS) {
-        return NextResponse.json({
-          message: `Campaign already has ${existingClips} clips in pool (target ${TARGET_EDITED_CLIPS} reached).`,
-          status: 'ready',
-          campaignId,
-          clipCount: existingClips,
-          editingApproved: true,
-        })
-      }
-
-      // Mark editing as approved by admin so background worker can maintain 100 clips
-      // Support per-platform approval flags (backward compat: also set editingApproved)
       const normalizedPlatform = (actionPlatform === 'instagram') ? 'instagram' : 'youtube'
+
+      // Mark editing as approved by admin for THIS platform so background worker can maintain 100 clips per platform
       const updatedCfg: Record<string, any> = {
         ...cfg,
         editingApproved: true, // backward compat
@@ -401,17 +425,32 @@ export async function POST(req: NextRequest) {
         data: { config: updatedCfg },
       })
 
+      const existingPlatformClips = countEditedClips(campaignId, normalizedPlatform)
+      if (existingPlatformClips >= TARGET_EDITED_CLIPS) {
+        return NextResponse.json({
+          message: `${normalizedPlatform.toUpperCase()} already has ${existingPlatformClips} clips in pool (target ${TARGET_EDITED_CLIPS} reached). Auto-editing enabled.`,
+          status: 'ready',
+          campaignId,
+          clipCount: existingPlatformClips,
+          editingApproved: true,
+          editingApprovedYoutube: updatedCfg.editingApprovedYoutube,
+          editingApprovedInstagram: updatedCfg.editingApprovedInstagram,
+        })
+      }
+
       triggerClipGeneration(campaignId, {
         ...updatedCfg,
         campaignName: campaign.name,
         niche: (updatedCfg.niche as string) || 'general',
-      })
+      }, normalizedPlatform)
 
       return NextResponse.json({
-        message: 'Auto-editing started! The system will now automatically maintain the 100 clips pool.',
+        message: `Auto-editing started for ${normalizedPlatform.toUpperCase()}! The system will maintain 100 clips for ${normalizedPlatform}.`,
         status: 'generating',
         campaignId,
         editingApproved: true,
+        editingApprovedYoutube: updatedCfg.editingApprovedYoutube,
+        editingApprovedInstagram: updatedCfg.editingApprovedInstagram,
       })
     }
 
@@ -430,6 +469,7 @@ export async function POST(req: NextRequest) {
         where: { id: campaignId },
         data: { config: updatedCfg },
       })
+      activeClipGenerations.delete(`${campaignId}:${normalizedPlatform}`)
       activeClipGenerations.delete(campaignId)
 
       // Remove platform-specific lock file
@@ -503,10 +543,17 @@ export async function POST(req: NextRequest) {
       } catch {}
 
       activeSetups.delete(campaignId)
+      activeClipGenerations.delete(`${campaignId}:youtube`)
+      activeClipGenerations.delete(`${campaignId}:instagram`)
       activeClipGenerations.delete(campaignId)
 
       // Reset editingApproved so worker doesn't restart until admin starts it
-      const updatedCfg: Record<string, any> = { ...cfg, editingApproved: false }
+      const updatedCfg: Record<string, any> = {
+        ...cfg,
+        editingApproved: false,
+        editingApprovedYoutube: false,
+        editingApprovedInstagram: false,
+      }
       await prisma.campaign.update({
         where: { id: campaignId },
         data: { config: updatedCfg },
@@ -533,10 +580,17 @@ export async function POST(req: NextRequest) {
           } catch {}
         }
       }
+      activeClipGenerations.delete(`${campaignId}:youtube`)
+      activeClipGenerations.delete(`${campaignId}:instagram`)
       activeClipGenerations.delete(campaignId)
 
       // Reset editingApproved so worker doesn't restart until admin starts it
-      const updatedCfg: Record<string, any> = { ...cfg, editingApproved: false }
+      const updatedCfg: Record<string, any> = {
+        ...cfg,
+        editingApproved: false,
+        editingApprovedYoutube: false,
+        editingApprovedInstagram: false,
+      }
       await prisma.campaign.update({
         where: { id: campaignId },
         data: { config: updatedCfg },
@@ -601,14 +655,25 @@ export async function POST(req: NextRequest) {
         })
         console.log(`[CampaignSetup] ✅ ${campaign.name} (${campaignId}) setup complete`)
 
-        // If admin has already approved auto-editing, auto-trigger; otherwise wait for admin confirmation
-        if (cfg.editingApproved === true) {
+        // If admin has already approved auto-editing, auto-trigger per platform; otherwise wait for admin confirmation
+        const hasPerPlatform = cfg.editingApprovedYoutube !== undefined || cfg.editingApprovedInstagram !== undefined
+        const ytOk = hasPerPlatform ? cfg.editingApprovedYoutube === true : cfg.editingApproved === true
+        const igOk = hasPerPlatform ? cfg.editingApprovedInstagram === true : false
+        if (ytOk) {
           triggerClipGeneration(campaignId, {
             ...cfg,
             campaignName: campaign.name,
             niche: cfg.niche || 'general',
-          })
-        } else {
+          }, 'youtube')
+        }
+        if (igOk) {
+          triggerClipGeneration(campaignId, {
+            ...cfg,
+            campaignName: campaign.name,
+            niche: cfg.niche || 'general',
+          }, 'instagram')
+        }
+        if (!ytOk && !igOk) {
           console.log(`[CampaignSetup] ✅ Sources & transcripts ready for "${campaign.name}". Auto-editing is waiting for admin style confirmation.`)
         }
       })

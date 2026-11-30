@@ -1340,15 +1340,15 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                                         </div>
                                       )}
 
-                                      {!isReadyToPost && totalCount > 100 && (
+                                      {!isReadyToPost && (hasYt && hasIg ? (ytCount > 100 || igCount > 100) : totalCount > 100) && (
                                         <button
                                           type="button"
                                           onClick={() => handlePruneExcessClips(c.id)}
                                           disabled={isPruning[c.id]}
                                           className="text-[9px] text-orange-500 hover:text-orange-700 hover:underline pt-1 block font-semibold disabled:opacity-50"
-                                          title={`Prune ${totalCount - 100} excess clips back to 100`}
+                                          title="Prune excess clips back to 100 per platform"
                                         >
-                                          {isPruning[c.id] ? '⏳ Pruning...' : `✂️ Prune to 100 (${totalCount - 100} excess)`}
+                                          {isPruning[c.id] ? '⏳ Pruning...' : '✂️ Prune excess (>100)'}
                                         </button>
                                       )}
 
