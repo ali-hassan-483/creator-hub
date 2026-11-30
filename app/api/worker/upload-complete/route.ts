@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { validateVpsApiKey } from '@/lib/vps-service'
 import { getClipsDir } from '@/tools/campaign-processor'
+import { normalizePlatform } from '@/lib/platform-config'
 import * as fs from 'fs'
 import * as path from 'path'
 
@@ -169,18 +170,22 @@ export async function POST(req: NextRequest) {
     // Permanently delete the uploaded clip video and its metadata JSON to free up VPS disk space
     if (campaignId && clipFilename) {
       try {
-        const clipsDir = getClipsDir(campaignId)
+        const channelPlatform = normalizePlatform(channel.platform)
         const baseName = path.basename(clipFilename)
-        const filePath = path.join(clipsDir, baseName)
-        const metaPath = path.join(clipsDir, baseName.replace(/\.mp4$/, '.meta.json'))
+        const candidateDirs = [getClipsDir(campaignId, channelPlatform), getClipsDir(campaignId)]
 
-        if (fs.existsSync(filePath)) {
-          fs.unlinkSync(filePath)
-          console.log(`[Worker Upload Complete] Deleted uploaded clip video: ${baseName}`)
-        }
-        if (fs.existsSync(metaPath)) {
-          fs.unlinkSync(metaPath)
-          console.log(`[Worker Upload Complete] Deleted uploaded clip metadata: ${path.basename(metaPath)}`)
+        for (const clipsDir of candidateDirs) {
+          const filePath = path.join(clipsDir, baseName)
+          const metaPath = path.join(clipsDir, baseName.replace(/\.mp4$/, '.meta.json'))
+
+          if (fs.existsSync(filePath)) {
+            fs.unlinkSync(filePath)
+            console.log(`[Worker Upload Complete] Deleted uploaded ${channelPlatform} clip video: ${baseName}`)
+          }
+          if (fs.existsSync(metaPath)) {
+            fs.unlinkSync(metaPath)
+            console.log(`[Worker Upload Complete] Deleted uploaded ${channelPlatform} clip metadata: ${path.basename(metaPath)}`)
+          }
         }
       } catch (fileErr) {
         console.warn('[Worker Upload Complete] Could not delete clip:', fileErr)

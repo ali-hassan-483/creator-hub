@@ -49,8 +49,11 @@ export function getAssetsDir(campaignId: string) {
 export function getTranscriptsDir(campaignId: string) {
   return path.join(getCampaignDir(campaignId), 'transcripts')
 }
-export function getClipsDir(campaignId: string) {
-  return path.join(getCampaignDir(campaignId), 'clips')
+export function getClipsDir(campaignId: string, platform?: 'youtube' | 'instagram') {
+  const base = path.join(getCampaignDir(campaignId), 'clips')
+  if (platform === 'instagram') return path.join(base, 'instagram')
+  if (platform === 'youtube') return path.join(base, 'youtube')
+  return base
 }
 export function getSetupFlagPath(campaignId: string) {
   return path.join(getCampaignDir(campaignId), '.setup_complete')
@@ -159,13 +162,29 @@ export function getExistingSourceVideos(campaignId: string): string[] {
     })
 }
 
-/** Count how many edited clips exist for a campaign */
-export function countEditedClips(campaignId: string): number {
-  const clipsDir = getClipsDir(campaignId)
-  if (!fs.existsSync(clipsDir)) return 0
-  return fs.readdirSync(clipsDir)
+function countFinalMp4InDir(dir: string): number {
+  if (!fs.existsSync(dir)) return 0
+  return fs.readdirSync(dir)
     .filter(f => f.endsWith('.mp4') && f.startsWith('final_'))
     .length
+}
+
+/** Count how many edited clips exist for a campaign (optionally filtered by platform) */
+export function countEditedClips(campaignId: string, platform?: 'youtube' | 'instagram'): number {
+  if (platform === 'instagram') {
+    return countFinalMp4InDir(getClipsDir(campaignId, 'instagram'))
+  }
+  if (platform === 'youtube') {
+    return (
+      countFinalMp4InDir(getClipsDir(campaignId, 'youtube')) +
+      countFinalMp4InDir(getClipsDir(campaignId))
+    )
+  }
+  return (
+    countFinalMp4InDir(getClipsDir(campaignId)) +
+    countFinalMp4InDir(getClipsDir(campaignId, 'youtube')) +
+    countFinalMp4InDir(getClipsDir(campaignId, 'instagram'))
+  )
 }
 
 /** Check if campaign setup was already completed (flag exists AND source files exist) */

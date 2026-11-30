@@ -399,22 +399,29 @@ export async function GET(req: NextRequest) {
         // For readyToPost campaigns: if clips/ is empty, fall back to sources/ directory
         const cfg = (campaign.config as Record<string, any>) || {}
         const isReadyToPost = cfg.readyToPost === 'yes'
+        const normalizedPlatform = normalizePlatform(channelPlatform)
 
-        let clipsDir = getClipsDir(campaign.id)
+        let clipsDir = getClipsDir(campaign.id, normalizedPlatform)
         let usingSourcesDir = false
 
-        if (isReadyToPost) {
-          // Check clips dir first
-          const clipsEmpty = !fs.existsSync(clipsDir) ||
-            fs.readdirSync(clipsDir).filter((f) => f.endsWith('.mp4')).length === 0
-          if (clipsEmpty) {
-            // Fall back to sources directory (ready-to-post = upload sources as-is)
-            const sourcesDir = getSourcesDir(campaign.id)
-            if (fs.existsSync(sourcesDir) && fs.readdirSync(sourcesDir).filter((f) => f.endsWith('.mp4')).length > 0) {
-              clipsDir = sourcesDir
-              usingSourcesDir = true
-              console.log(`[Worker Poll] 🎯 readyToPost campaign "${campaign.name}": clips/ empty, using sources/ directory`)
-            }
+        const hasMp4 = (dir: string) =>
+          fs.existsSync(dir) && fs.readdirSync(dir).some((f) => f.endsWith('.mp4'))
+
+        // Backward-compatibility: for YouTube, fall back to legacy root clips/ if clips/youtube is empty
+        if (!hasMp4(clipsDir) && normalizedPlatform === 'youtube') {
+          const legacyClipsDir = getClipsDir(campaign.id)
+          if (hasMp4(legacyClipsDir)) {
+            clipsDir = legacyClipsDir
+          }
+        }
+
+        if (isReadyToPost && !hasMp4(clipsDir)) {
+          // Fall back to sources directory (ready-to-post = upload sources as-is)
+          const sourcesDir = getSourcesDir(campaign.id)
+          if (hasMp4(sourcesDir)) {
+            clipsDir = sourcesDir
+            usingSourcesDir = true
+            console.log(`[Worker Poll] 🎯 readyToPost campaign "${campaign.name}": ${normalizedPlatform} clips/ empty, using sources/ directory`)
           }
         }
 
@@ -510,7 +517,10 @@ export async function GET(req: NextRequest) {
               1,
               {
                 // DB stores fields as titlesAiGuide / descriptionsAiGuide / onScreenTextAiGuide
-                titlesGuide: platformGuidelines.titleGuide || cfg.titlesAiGuide || cfg.titlesGuide || '',
+                titlesGuide:
+                  normalizedPlatform === 'instagram'
+                    ? (platformGuidelines.captionGuide || platformGuidelines.titleGuide || cfg.titlesAiGuide || cfg.titlesGuide || '')
+                    : (platformGuidelines.titleGuide || cfg.titlesAiGuide || cfg.titlesGuide || ''),
                 descriptionsGuide: platformGuidelines.descriptionGuide || cfg.descriptionsAiGuide || cfg.descriptionsGuide || '',
                 onScreenGuide: platformGuidelines.onScreenTextGuide || cfg.onScreenTextAiGuide || cfg.onScreenAiGuide || '',
                 ftcDisclosure: cfg.ftcDisclosure,
@@ -561,7 +571,7 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        const downloadUrl = `${baseUrl}/api/n8n/video-stream?campaignId=${campaign.id}&file=${encodeURIComponent(clipFileName)}`
+        const downloadUrl = `${baseUrl}/api/n8n/video-stream?campaignId=${campaign.id}&file=${encodeURIComponent(clipFileName)}&platform=${normalizedPlatform}`
         const jobId = `job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
 
         const platformGuidelines = getPlatformGuidelines(cfg, normalizePlatform(channelPlatform))

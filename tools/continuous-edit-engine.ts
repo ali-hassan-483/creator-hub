@@ -36,6 +36,7 @@ import {
   ShortMetadata,
   AiMetadataConfig,
 } from './ai-clipper'
+import { getPlatformGuidelines, Platform } from '../lib/platform-config'
 
 export const TARGET_EDITED_CLIPS = 100
 
@@ -53,17 +54,18 @@ export interface EditEngineProgress {
 export async function maintainCampaignClipPool(
   campaignId: string,
   cfg: Record<string, any>,
-  onStatusUpdate?: (progress: EditEngineProgress) => void
+  onStatusUpdate?: (progress: EditEngineProgress) => void,
+  platform: Platform = 'youtube'
 ): Promise<number> {
   const log = (msg: string) => {
-    console.log(`[StoryReCut:${campaignId}] ${msg}`)
+    console.log(`[StoryReCut:${campaignId}:${platform}] ${msg}`)
   }
 
   // 1. Check if one-time setup (download + transcript) is completed
   if (!isSetupComplete(campaignId)) {
     onStatusUpdate?.({
       campaignId,
-      currentClips: countEditedClips(campaignId),
+      currentClips: countEditedClips(campaignId, platform),
       targetClips: TARGET_EDITED_CLIPS,
       status: 'setting_up',
       lastMessage: 'Running one-time setup (Downloading videos & generating transcripts)...',
@@ -72,7 +74,7 @@ export async function maintainCampaignClipPool(
     await runCampaignSetup(campaignId, cfg, (progressMsg) => {
       onStatusUpdate?.({
         campaignId,
-        currentClips: countEditedClips(campaignId),
+        currentClips: countEditedClips(campaignId, platform),
         targetClips: TARGET_EDITED_CLIPS,
         status: 'setting_up',
         lastMessage: progressMsg,
@@ -81,8 +83,8 @@ export async function maintainCampaignClipPool(
   }
 
   const maxTarget = Number(cfg.targetClipsPool || cfg.maxClipsPool || TARGET_EDITED_CLIPS) || 100
-  let currentCount = countEditedClips(campaignId)
-  log(`Current pool count: ${currentCount}/${maxTarget}`)
+  let currentCount = countEditedClips(campaignId, platform)
+  log(`Current ${platform} pool count: ${currentCount}/${maxTarget}`)
 
   // ── Ready to Post Campaign: Skip FFMPEG rendering, sync videos & maintain 100 titles pool ──
   if (cfg.readyToPost === 'yes') {
@@ -113,7 +115,7 @@ export async function maintainCampaignClipPool(
   }
 
   // File-based lock to prevent duplicate parallel editing processes across containers
-  const lockPath = path.join(getCampaignDir(campaignId), '.editing.lock')
+  const lockPath = path.join(getCampaignDir(campaignId), `.editing.${platform}.lock`)
   if (fs.existsSync(lockPath)) {
     try {
       const stat = fs.statSync(lockPath)
@@ -145,23 +147,29 @@ export async function maintainCampaignClipPool(
       return currentCount
     }
 
-    const clipsDir = getClipsDir(campaignId)
+    const clipsDir = getClipsDir(campaignId, platform)
+    fs.mkdirSync(clipsDir, { recursive: true })
     const shortDuration = parseFloat(cfg.shortDuration || '45')
     const hookDuration = parseFloat(cfg.hookDuration || '3.5')
     const tightenSilence = cfg.tightenSilence === true // disabled by default for 3x render speed
 
+    const platformGuidelines = getPlatformGuidelines(cfg, platform)
     const metaConfig: AiMetadataConfig = {
-      // DB stores fields as titlesAiGuide / descriptionsAiGuide / onScreenTextAiGuide
-      // AiMetadataConfig interface uses titlesGuide / descriptionsGuide / onScreenGuide
-      titlesGuide: cfg.titlesAiGuide || cfg.titlesGuide || '',
-      descriptionsGuide: cfg.descriptionsAiGuide || cfg.descriptionsGuide || '',
-      onScreenGuide: cfg.onScreenTextAiGuide || cfg.onScreenAiGuide || cfg.onScreenGuide || '',
-      ftcDisclosure: cfg.ftcDisclosure,
+      // Resolve platform-specific guidelines (YouTube vs Instagram), falling back to legacy fields
+      titlesGuide:
+        platform === 'instagram'
+          ? (platformGuidelines.captionGuide || platformGuidelines.titleGuide || cfg.titlesAiGuide || cfg.titlesGuide || '')
+          : (platformGuidelines.titleGuide || cfg.titlesAiGuide || cfg.titlesGuide || ''),
+      descriptionsGuide: platformGuidelines.descriptionGuide || cfg.descriptionsAiGuide || cfg.descriptionsGuide || '',
+      onScreenGuide: platformGuidelines.onScreenTextGuide || cfg.onScreenTextAiGuide || cfg.onScreenAiGuide || cfg.onScreenGuide || '',
+      ftcDisclosure: platformGuidelines.ftcDisclosure || cfg.ftcDisclosure,
       predefinedDescription: cfg.predefinedDescription,
       useOnlyPredefinedDescription: cfg.useOnlyPredefinedDescription || cfg.useOnlyPredefinedDesc,
       linksInDescription: cfg.linksInDescription,
-      maxTitleChars: cfg.maxTitleCharacters ? parseInt(cfg.maxTitleCharacters) : 100,
-      onScreenMaxChars: cfg.onScreenMaxCharacters ? parseInt(cfg.onScreenMaxCharacters) : (cfg.onScreenMaxChars ? parseInt(cfg.onScreenMaxChars) : 80),
+      maxTitleChars: platformGuidelines.maxTitleCharacters || (cfg.maxTitleCharacters ? parseInt(cfg.maxTitleCharacters) : 100),
+      onScreenMaxChars:
+        platformGuidelines.onScreenMaxCharacters ||
+        (cfg.onScreenMaxCharacters ? parseInt(cfg.onScreenMaxCharacters) : (cfg.onScreenMaxChars ? parseInt(cfg.onScreenMaxChars) : 80)),
       audioNotes: cfg.audioNotes,
       niche: cfg.niche,
       campaignName: cfg.campaignName,
@@ -347,11 +355,12 @@ export async function maintainCampaignClipPool(
           metaJsonPath,
           JSON.stringify({
             clipId: item.id,
+            platform,
             videoPath: item.file,
             title: finalTitle,
             description: finalDesc,
             onScreenText: meta?.onScreenText || '',
-            hashtags: meta?.hashtags || ['shorts', 'viral'],
+            hashtags: meta?.hashtags || (platform === 'instagram' ? ['reels', 'viral'] : ['shorts', 'viral']),
             duration: item.duration_sec,
             playbackRanges: item.playback_order_source_ranges,
             roles: item.roles,
@@ -360,8 +369,8 @@ export async function maintainCampaignClipPool(
           'utf8'
         )
 
-        currentCount = countEditedClips(campaignId)
-        log(`✅ [${currentCount}/${maxTarget}] Generated: ${path.basename(item.file)} (${item.duration_sec}s)`)
+        currentCount = countEditedClips(campaignId, platform)
+        log(`✅ [${currentCount}/${maxTarget}] Generated (${platform}): ${path.basename(item.file)} (${item.duration_sec}s)`)
 
         onStatusUpdate?.({
           campaignId,
@@ -390,7 +399,7 @@ export async function maintainCampaignClipPool(
     }
   }
 
-  const finalOnDisk = countEditedClips(campaignId)
+  const finalOnDisk = countEditedClips(campaignId, platform)
   if (finalOnDisk >= maxTarget) {
     log(`🎉 Campaign ${campaignId} reached full pool of ${maxTarget} clips!`)
     onStatusUpdate?.({

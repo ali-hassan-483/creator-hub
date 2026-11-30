@@ -5,8 +5,9 @@ import Link from 'next/link'
 import {
   Megaphone, Eye, Zap, Search, CheckCircle2,
   AlertCircle, ArrowRight, FileText, Sparkles, Clock, ExternalLink, Film,
-  Radio, DollarSign, AtSign, Upload
+  Radio, DollarSign, AtSign, Upload, Youtube, Instagram
 } from 'lucide-react'
+import { getCampaignPlatforms, getPlatformGuidelines } from '@/lib/platform-config'
 
 interface UserCampaignItem {
   id: string
@@ -61,7 +62,13 @@ export function CampaignsCatalogClient({ initialCampaigns }: CampaignsCatalogCli
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filtered.map((c) => (
+          {filtered.map((c) => {
+            const platforms = getCampaignPlatforms(c.config)
+            const hasYt = platforms.includes('youtube')
+            const hasIg = platforms.includes('instagram')
+            const yt = getPlatformGuidelines(c.config, 'youtube')
+            const ig = getPlatformGuidelines(c.config, 'instagram')
+            return (
             <div
               key={c.id}
               className="bg-card border border-border rounded-xl p-5 flex flex-col justify-between shadow-xs hover:border-primary/50 transition-all space-y-4"
@@ -79,15 +86,35 @@ export function CampaignsCatalogClient({ initialCampaigns }: CampaignsCatalogCli
                       </span>
                     </div>
                   </div>
-                  <span
-                    className={`text-[11px] px-2 py-0.5 rounded-full font-semibold border ${
-                      c.status === 'active'
-                        ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
-                        : 'bg-amber-500/10 text-amber-600 border-amber-500/20'
-                    }`}
-                  >
-                    {c.status === 'active' ? 'Active' : 'Paused'}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {hasYt && (
+                      <span
+                        title="YouTube Supported"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20"
+                      >
+                        <Youtube size={12} />
+                        <span>YT</span>
+                      </span>
+                    )}
+                    {hasIg && (
+                      <span
+                        title="Instagram Supported"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-pink-500/10 text-pink-600 dark:text-pink-400 border border-pink-500/20"
+                      >
+                        <Instagram size={12} />
+                        <span>IG</span>
+                      </span>
+                    )}
+                    <span
+                      className={`text-[11px] px-2 py-0.5 rounded-full font-semibold border ${
+                        c.status === 'active'
+                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
+                          : 'bg-amber-500/10 text-amber-600 border-amber-500/20'
+                      }`}
+                    >
+                      {c.status === 'active' ? 'Active' : 'Paused'}
+                    </span>
+                  </div>
                 </div>
 
                 <p className="text-xs text-muted-foreground line-clamp-3 leading-relaxed mt-2">
@@ -118,10 +145,16 @@ export function CampaignsCatalogClient({ initialCampaigns }: CampaignsCatalogCli
                   )}
 
                   {/* CPM Badge */}
-                  {c.config?.cpm && (
+                  {hasYt && yt.cpm && (
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 text-xs font-semibold border border-amber-500/20">
                       <DollarSign size={13} />
-                      <span>CPM: {c.config.cpm.startsWith('$') ? c.config.cpm : `$${c.config.cpm}`}</span>
+                      <span>{hasIg ? `YT CPM: ${String(yt.cpm).startsWith('$') ? yt.cpm : `$${yt.cpm}`}` : `CPM: ${String(yt.cpm).startsWith('$') ? yt.cpm : `$${yt.cpm}`}`}</span>
+                    </div>
+                  )}
+                  {hasIg && ig.cpm && (
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-pink-500/10 text-pink-600 dark:text-pink-400 text-xs font-semibold border border-pink-500/20">
+                      <DollarSign size={13} />
+                      <span>{hasYt ? `IG CPM: ${String(ig.cpm).startsWith('$') ? ig.cpm : `$${ig.cpm}`}` : `CPM: ${String(ig.cpm).startsWith('$') ? ig.cpm : `$${ig.cpm}`}`}</span>
                     </div>
                   )}
 
@@ -133,16 +166,17 @@ export function CampaignsCatalogClient({ initialCampaigns }: CampaignsCatalogCli
                     </div>
                   )}
 
-                  {/* YouTube Mention Badge */}
-                  {c.config?.fixYoutubeMentions === 'yes' ? (
+                  {/* Platform Mentions */}
+                  {hasYt && yt.mention && (
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-semibold border border-rose-500/20">
                       <AtSign size={13} />
-                      <span>Mention: {c.config.youtubeMentionChannel || 'Yes'}</span>
+                      <span>{hasIg ? `YT: ${yt.mention}` : `Mention: ${yt.mention}`}</span>
                     </div>
-                  ) : (
-                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-muted text-muted-foreground text-xs font-semibold border border-border">
+                  )}
+                  {hasIg && ig.mention && (
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-pink-500/10 text-pink-600 dark:text-pink-400 text-xs font-semibold border border-pink-500/20">
                       <AtSign size={13} />
-                      <span>Mention: No</span>
+                      <span>{hasYt ? `IG: ${ig.mention}` : `Mention: ${ig.mention}`}</span>
                     </div>
                   )}
                 </div>
@@ -158,7 +192,8 @@ export function CampaignsCatalogClient({ initialCampaigns }: CampaignsCatalogCli
                 </Link>
               </div>
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
 

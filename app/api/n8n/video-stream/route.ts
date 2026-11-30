@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getClipsDir, getSourcesDir } from '@/tools/campaign-processor'
+import { normalizePlatform } from '@/lib/platform-config'
 import * as fs from 'fs'
 import * as path from 'path'
 import { Readable } from 'stream'
@@ -7,15 +8,16 @@ import { Readable } from 'stream'
 export const dynamic = 'force-dynamic'
 
 /**
- * GET /api/n8n/video-stream?campaignId=xxx&file=xxx.mp4
- * Serves the video file directly as binary stream to n8n HTTP Request node.
- * For readyToPost campaigns: looks in clips/ first, then falls back to sources/
+ * GET /api/n8n/video-stream?campaignId=xxx&file=xxx.mp4&platform=youtube|instagram
+ * Serves the video file directly as binary stream.
+ * Looks in platform-specific clips/{platform}/ first, then legacy clips/, then sources/.
  */
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url)
     const campaignId = searchParams.get('campaignId')
     const fileName = searchParams.get('file')
+    const platformParam = searchParams.get('platform')
 
     if (!campaignId || !fileName) {
       return NextResponse.json({ error: 'campaignId and file are required' }, { status: 400 })
@@ -23,18 +25,16 @@ export async function GET(req: NextRequest) {
 
     const safeName = path.basename(fileName)
 
-    // Look in clips/ first, then fall back to sources/ (for readyToPost campaigns)
-    const clipsDir = getClipsDir(campaignId)
-    const sourcesDir = getSourcesDir(campaignId)
+    const candidates: string[] = []
+    if (platformParam) {
+      candidates.push(path.join(getClipsDir(campaignId, normalizePlatform(platformParam)), safeName))
+    }
+    candidates.push(path.join(getClipsDir(campaignId), safeName))
+    candidates.push(path.join(getSourcesDir(campaignId), safeName))
 
-    let filePath = path.join(clipsDir, safeName)
-    if (!fs.existsSync(filePath)) {
-      const sourcePath = path.join(sourcesDir, safeName)
-      if (fs.existsSync(sourcePath)) {
-        filePath = sourcePath
-      } else {
-        return NextResponse.json({ error: 'Video file not found' }, { status: 404 })
-      }
+    const filePath = candidates.find((p) => fs.existsSync(p))
+    if (!filePath) {
+      return NextResponse.json({ error: 'Video file not found' }, { status: 404 })
     }
 
     const stat = fs.statSync(filePath)

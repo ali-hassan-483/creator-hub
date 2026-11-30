@@ -17,6 +17,7 @@ if (dns && typeof dns.setDefaultResultOrder === 'function') {
 import { prisma } from '../lib/db'
 import { maintainCampaignClipPool, TARGET_EDITED_CLIPS } from '../tools/continuous-edit-engine'
 import { countEditedClips } from '../tools/campaign-processor'
+import { getCampaignPlatforms } from '../lib/platform-config'
 
 const CHECK_INTERVAL_MS = 5 * 60 * 1000 // 5 minutes
 
@@ -33,8 +34,8 @@ async function runContinuousEditorLoop() {
       console.log(`[Continuous Editor] Found ${activeCampaigns.length} active campaigns.`)
 
       for (const campaign of activeCampaigns) {
-        const count = countEditedClips(campaign.id)
         const cfg = (campaign.config || {}) as Record<string, any>
+        const platforms = getCampaignPlatforms(cfg)
 
         // Ready to Post campaigns don't need style approval — sync clips & maintain 100 AI titles pool
         if (cfg.readyToPost === 'yes') {
@@ -56,20 +57,28 @@ async function runContinuousEditorLoop() {
           continue
         }
 
-        if (count >= TARGET_EDITED_CLIPS) {
-          console.log(`[Continuous Editor] Campaign "${campaign.name}" (${campaign.id}): Target pool complete (${count}/${TARGET_EDITED_CLIPS} clips ready). Idle.`)
-          continue
-        }
+        for (const platform of platforms) {
+          const count = countEditedClips(campaign.id, platform)
+          if (count >= TARGET_EDITED_CLIPS) {
+            console.log(`[Continuous Editor] Campaign "${campaign.name}" (${campaign.id}) [${platform}]: Target pool complete (${count}/${TARGET_EDITED_CLIPS} clips ready). Idle.`)
+            continue
+          }
 
-        console.log(`⚡ Pool is below target (${count} < ${TARGET_EDITED_CLIPS}). Generating clips for "${campaign.name}"...`)
-        try {
-          await maintainCampaignClipPool(campaign.id, {
-            ...cfg,
-            campaignName: campaign.name,
-            niche: cfg.niche || 'general',
-          })
-        } catch (err: any) {
-          console.error(`❌ Error rendering clips for campaign ${campaign.id}:`, err.message)
+          console.log(`⚡ [${platform.toUpperCase()}] Pool is below target (${count} < ${TARGET_EDITED_CLIPS}). Generating clips for "${campaign.name}"...`)
+          try {
+            await maintainCampaignClipPool(
+              campaign.id,
+              {
+                ...cfg,
+                campaignName: campaign.name,
+                niche: cfg.niche || 'general',
+              },
+              undefined,
+              platform
+            )
+          } catch (err: any) {
+            console.error(`❌ Error rendering ${platform} clips for campaign ${campaign.id}:`, err.message)
+          }
         }
       }
     } catch (loopError: any) {
