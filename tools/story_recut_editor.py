@@ -756,30 +756,15 @@ def render_segment(src, seg, out_path, aspect_ratio="9:16", bg_color="black"):
     elif not pad_color:
         pad_color = "black"
 
-    if ar == "9:16":
-        # Full-frame 9:16 vertical crop with center zoom
-        crop_vf = (
-            f"crop='trunc(min(iw,ih*{box_w}/{box_h})/{zoom}/2)*2':"
-            f"'trunc(min(ih,iw*{box_h}/{box_w})/{zoom}/2)*2'"
-        )
-        scale_vf = f"scale={box_w}:{box_h}:flags=bicubic"
-        pad_vf = f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:color={pad_color}"
-        vf = f"{crop_vf},{scale_vf},{pad_vf},fps={FPS},setsar=1,format=yuv420p"
-    else:
-        # Boxed aspect ratio (4:3, 1:1, 16:9) inside 9:16 vertical canvas:
-        # Fit video cleanly inside target box_w:box_h without clipping characters,
-        # then pad to canvas HEIGHT (1920) centered with pad_color
-        if zoom > 1.0:
-            zoom_crop = f"crop='trunc(iw/{zoom}/2)*2':'trunc(ih/{zoom}/2)*2',"
-        else:
-            zoom_crop = ""
-        vf = (
-            f"{zoom_crop}"
-            f"scale={box_w}:{box_h}:force_original_aspect_ratio=decrease:flags=bicubic,"
-            f"pad={box_w}:{box_h}:(ow-iw)/2:(oh-ih)/2:color={pad_color},"
-            f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:color={pad_color},"
-            f"fps={FPS},setsar=1,format=yuv420p"
-        )
+    # Center-crop source video to target box aspect ratio (9:16, 4:3, 1:1, 16:9) with zoom,
+    # scale to exact box_w:box_h, then pad centered inside 1080x1920 vertical canvas
+    crop_vf = (
+        f"crop='trunc(min(iw,ih*{box_w}/{box_h})/{zoom}/2)*2':"
+        f"'trunc(min(ih,iw*{box_h}/{box_w})/{zoom}/2)*2'"
+    )
+    scale_vf = f"scale={box_w}:{box_h}:flags=bicubic"
+    pad_vf = f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:color={pad_color}"
+    vf = f"{crop_vf},{scale_vf},{pad_vf},fps={FPS},setsar=1,format=yuv420p"
 
     preset = os.environ.get("FFMPEG_PRESET", "ultrafast")
     crf = os.environ.get("FFMPEG_CRF", "22")
