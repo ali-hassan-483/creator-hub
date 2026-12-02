@@ -67,6 +67,9 @@ export function CampaignsCatalogClient({ initialCampaigns }: CampaignsCatalogCli
             const platforms = getCampaignPlatforms(c.config)
             const hasYt = platforms.includes('youtube')
             const hasIg = platforms.includes('instagram')
+            const yt = getPlatformGuidelines(c.config, 'youtube')
+            const ig = getPlatformGuidelines(c.config, 'instagram')
+            const goalViews = Number(c.minViews || yt.minViews || ig.minViews || 0)
             const isReadyToPost = c.config?.readyToPost === 'yes'
 
             return (
@@ -134,9 +137,9 @@ export function CampaignsCatalogClient({ initialCampaigns }: CampaignsCatalogCli
                       )}
                     </>
                   )}
-                  {c.minViews && (
+                  {goalViews > 0 && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-500/10 text-purple-600 dark:text-purple-400 text-[11px] font-semibold border border-purple-500/20">
-                      <Eye size={11} /> {c.minViews.toLocaleString()} Views Goal
+                      <Eye size={11} /> {goalViews.toLocaleString()} Views Goal
                     </span>
                   )}
                 </div>
@@ -242,17 +245,20 @@ export function CampaignsCatalogClient({ initialCampaigns }: CampaignsCatalogCli
 
               {/* Key Metrics */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {selectedCampaign.minViews && (
-                  <div className="p-2.5 bg-purple-500/10 border border-purple-500/20 rounded-lg text-xs flex items-center gap-2 text-purple-700 dark:text-purple-300">
-                    <Eye size={15} />
-                    <div>
-                      <span className="font-bold">Goal: {selectedCampaign.minViews.toLocaleString()} views</span>
-                      <p className="text-[10px] opacity-80">Threshold for submission</p>
+                {(() => {
+                  const modalGoalViews = Number(selectedCampaign.minViews || yt.minViews || ig.minViews || 0)
+                  return modalGoalViews > 0 ? (
+                    <div className="p-2.5 bg-purple-500/10 border border-purple-500/20 rounded-lg text-xs flex items-center gap-2 text-purple-700 dark:text-purple-300">
+                      <Eye size={15} />
+                      <div>
+                        <span className="font-bold">Goal: {modalGoalViews.toLocaleString()} views</span>
+                        <p className="text-[10px] opacity-80">Threshold for submission</p>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  ) : null
+                })()}
 
-                {selectedCampaign.config?.dailyPostLimit && (
+                {Number(selectedCampaign.config?.dailyPostLimit) > 0 && (
                   <div className="p-2.5 bg-cyan-500/10 border border-cyan-500/20 rounded-lg text-xs flex items-center gap-2 text-cyan-700 dark:text-cyan-300">
                     <Upload size={15} />
                     <div>
