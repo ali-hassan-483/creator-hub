@@ -203,7 +203,17 @@ async function executeSandboxRender(jobId: string, campaignId: string) {
       console.warn(`[SandboxRender] ⚠️ No logo found — clip will render without logo`)
     }
 
-    const onScreenTextVal = metadata.onScreenText || (cfg.onScreenTextPool ? cfg.onScreenTextPool.split('\n')[0] : '')
+    const poolLines = String(cfg.onScreenTextPool || '')
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const isSingleStatic = cfg.singleOnScreenTextOnly === 'yes'
+    const onScreenTextVal = isSingleStatic
+      ? (poolLines[0] || '')
+      : (poolLines.length > 0
+          ? poolLines[Math.floor(Math.random() * poolLines.length)]
+          : (metadata.onScreenText || ''))
+    metadata.onScreenText = onScreenTextVal
 
       const resolvedSubFont = (cfg.useSameFontForBannersAndSubs ? cfg.onScreenFontName : cfg.subtitleFonts) || 'Arial'
       const resolvedSubHighlight = (cfg.useSameForSpeakingWordHighlight ? cfg.onScreenStyledWordsColor : cfg.speakingWordHighlight) || 'yellow'

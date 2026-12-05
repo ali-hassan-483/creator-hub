@@ -277,8 +277,26 @@ export async function maintainCampaignClipPool(
       if (existing.length > 0) logoPath = path.join(assetsDir, existing[0])
     }
 
-    // Extract on-screen texts from pre-fetched pool for this batch
-    const onScreenList = batchMetadataPool.slice(batchMetadataIndex, batchMetadataIndex + batchSize).map(m => m.onScreenText).filter(Boolean)
+    // Resolve on-screen texts:
+    // If singleOnScreenTextOnly === 'yes', strictly use static text from onScreenTextPool (never AI).
+    // If 'no' and pool has lines, rotate through pool lines; otherwise use AI-generated on-screen texts.
+    const poolLines = String(cfg.onScreenTextPool || '')
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const isSingleStatic = cfg.singleOnScreenTextOnly === 'yes'
+    let onScreenList: string[]
+    if (isSingleStatic) {
+      const staticText = poolLines[0] || ''
+      onScreenList = staticText ? Array(batchSize).fill(staticText) : []
+    } else if (poolLines.length > 0) {
+      onScreenList = Array.from({ length: batchSize }, (_, idx) => poolLines[(currentCount + idx) % poolLines.length])
+    } else {
+      onScreenList = batchMetadataPool
+        .slice(batchMetadataIndex, batchMetadataIndex + batchSize)
+        .map((m) => m.onScreenText)
+        .filter(Boolean)
+    }
 
     const resolvedSubFont = (cfg.useSameFontForBannersAndSubs ? cfg.onScreenFontName : cfg.subtitleFonts) || 'DejaVu Sans'
     const resolvedSubHighlight = (cfg.useSameForSpeakingWordHighlight ? cfg.onScreenStyledWordsColor : cfg.speakingWordHighlight) || 'yellow'
@@ -300,6 +318,7 @@ export async function maintainCampaignClipPool(
         style: cfg.logoStyle || cfg.logoBgStyle || 'transparent',
       } : undefined,
       onScreenConfig: {
+        text: isSingleStatic ? (poolLines[0] || '') : undefined,
         font: cfg.onScreenFontName || 'Arial',
         text_color: cfg.onScreenTextColor || 'white',
         position_height_percent: cfg.onScreenPositionHeightPercent !== undefined && cfg.onScreenPositionHeightPercent !== '' ? Number(cfg.onScreenPositionHeightPercent) : 25,
@@ -354,6 +373,12 @@ export async function maintainCampaignClipPool(
         const finalTitle = (meta?.title || '').trim() || `${cfg.campaignName || 'Video'} - Special Feature`
         const finalDesc = (meta?.description || '').trim() || `Watch ${cfg.campaignName || 'this video'}! Subscribe for more daily content. #shorts #viral`
 
+        const finalOnScreen = isSingleStatic
+          ? (poolLines[0] || '')
+          : (poolLines.length > 0
+              ? poolLines[(currentCount) % poolLines.length]
+              : (meta?.onScreenText || ''))
+
         const metaJsonPath = path.join(clipsDir, `${item.id}.meta.json`)
         fs.writeFileSync(
           metaJsonPath,
@@ -363,7 +388,7 @@ export async function maintainCampaignClipPool(
             videoPath: item.file,
             title: finalTitle,
             description: finalDesc,
-            onScreenText: meta?.onScreenText || '',
+            onScreenText: finalOnScreen,
             hashtags: meta?.hashtags || (platform === 'instagram' ? ['reels', 'viral'] : ['shorts', 'viral']),
             duration: item.duration_sec,
             playbackRanges: item.playback_order_source_ranges,
