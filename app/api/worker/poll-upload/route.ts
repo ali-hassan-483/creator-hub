@@ -433,7 +433,38 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        if (!fs.existsSync(clipsDir)) continue
+        if (!fs.existsSync(clipsDir)) {
+          console.warn(`[Worker Poll] Clips directory missing for campaign "${campaign.name}" [${normalizedPlatform}]: ${clipsDir}`)
+          const skipItem = {
+            id: `skip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            channelId: channel.id,
+            channelName: channel.channelName || channel.channelHandle || (channelPlatform === 'instagram' ? 'Instagram Page' : 'YouTube Channel'),
+            campaign: campaign.name,
+            stage: 'No Clips Available',
+            videoTitle: `No ${normalizedPlatform} clips ready`,
+            youtubeLink: null,
+            error: `No ${normalizedPlatform} clips found in campaign "${campaign.name}". Please generate or upload ${normalizedPlatform} clips first.`,
+            uploadedAt: new Date().toISOString(),
+            vpsNode: vps.label,
+          }
+          mockVideoUploads.unshift(skipItem)
+          const isAllDone = mockVideoUploads.length >= automation.channels.length
+          const hasAnySuccess = mockVideoUploads.some((u: any) => !!u.youtubeLink)
+
+          await prisma.automation.update({
+            where: { id: automation.id },
+            data: {
+              status: isAllDone ? (hasAnySuccess ? 'completed' : 'failed') : 'running',
+              completedAt: isAllDone ? new Date() : null,
+              options: {
+                ...opts,
+                mockVideoUploads,
+                runStatus: isAllDone ? (hasAnySuccess ? 'partial' : 'failed') : 'running',
+              },
+            },
+          })
+          continue
+        }
 
         const postedDir = path.join(getClipsDir(campaign.id), 'posted')
         const postedFiles = new Set(
@@ -453,7 +484,37 @@ export async function GET(req: NextRequest) {
           .filter((f) => f.endsWith('.mp4') && !postedFiles.has(f) && !inProgressClips.has(f))
 
         if (allClips.length === 0) {
-          console.warn(`[Worker Poll] No available (unreserved) clips left in campaign ${campaign.name} (${inProgressClips.size} currently in-progress)${usingSourcesDir ? ' [sources dir]' : ''}`)
+          console.warn(`[Worker Poll] No available (unreserved) clips left in campaign ${campaign.name} [${normalizedPlatform}] (${inProgressClips.size} currently in-progress)${usingSourcesDir ? ' [sources dir]' : ''}`)
+          if (inProgressClips.size === 0) {
+            const skipItem = {
+              id: `skip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              channelId: channel.id,
+              channelName: channel.channelName || channel.channelHandle || (channelPlatform === 'instagram' ? 'Instagram Page' : 'YouTube Channel'),
+              campaign: campaign.name,
+              stage: 'No Clips Available',
+              videoTitle: `No ${normalizedPlatform} clips ready`,
+              youtubeLink: null,
+              error: `No unposted ${normalizedPlatform} clips available in campaign "${campaign.name}".`,
+              uploadedAt: new Date().toISOString(),
+              vpsNode: vps.label,
+            }
+            mockVideoUploads.unshift(skipItem)
+            const isAllDone = mockVideoUploads.length >= automation.channels.length
+            const hasAnySuccess = mockVideoUploads.some((u: any) => !!u.youtubeLink)
+
+            await prisma.automation.update({
+              where: { id: automation.id },
+              data: {
+                status: isAllDone ? (hasAnySuccess ? 'completed' : 'failed') : 'running',
+                completedAt: isAllDone ? new Date() : null,
+                options: {
+                  ...opts,
+                  mockVideoUploads,
+                  runStatus: isAllDone ? (hasAnySuccess ? 'partial' : 'failed') : 'running',
+                },
+              },
+            })
+          }
           continue
         }
 
