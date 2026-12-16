@@ -65,12 +65,17 @@ async function checkAndTriggerSchedules() {
     const activeSchedules = await prisma.scheduledAutomation.findMany({
       where: { status: 'active' },
       include: {
+        user: { select: { vpsId: true } },
         channels: { select: { channelId: true } },
         campaign: { select: { id: true, name: true, status: true } },
       },
     })
 
     for (const schedule of activeSchedules) {
+      // Skip users who do not have an IP/VPS assigned
+      if (!schedule.user?.vpsId) {
+        continue
+      }
       const opts = (schedule.options as Record<string, any>) || {}
       const repeatDays = Number(opts.repeatDays || 7)
       const scheduleTimes: string[] = Array.isArray(opts.scheduleTimes) ? opts.scheduleTimes : ['09:00 AM']

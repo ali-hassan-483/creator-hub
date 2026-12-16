@@ -44,6 +44,7 @@ interface ScheduleItem {
 
 export default function QueueClippingAutomationClient() {
   const [loading, setLoading] = useState(true)
+  const [hasVps, setHasVps] = useState(true)
   const [channels, setChannels] = useState<ChannelAccount[]>([])
   const [campaigns, setCampaigns] = useState<CampaignOption[]>([])
   const [schedules, setSchedules] = useState<ScheduleItem[]>([])
@@ -79,6 +80,7 @@ export default function QueueClippingAutomationClient() {
       const res = await fetch('/api/user/automation')
       if (res.ok) {
         const data = await res.json()
+        setHasVps(data.hasVps !== false)
         setChannels(data.channels || [])
         setCampaigns(data.campaigns || [])
         setSchedules(data.schedules || [])
@@ -315,6 +317,20 @@ export default function QueueClippingAutomationClient() {
         </div>
       )}
 
+      {!loading && !hasVps ? (
+        <div className="neu-flat rounded-3xl p-8 sm:p-10 text-center space-y-3 border border-amber-500/30 bg-amber-500/5">
+          <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
+            <AlertCircle size={24} />
+          </div>
+          <h2 className="text-lg font-bold text-foreground">
+            You need IP to start uploading
+          </h2>
+          <p className="text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
+            No VPS / IP address is currently assigned to your account. Please contact your administrator to assign an IP before you can start uploading or schedule automations.
+          </p>
+        </div>
+      ) : (
+      <>
       {/* Platform Switcher Tabs */}
       <div className="flex items-center gap-2 border-b border-border pb-1">
         <button
@@ -795,6 +811,8 @@ export default function QueueClippingAutomationClient() {
             </form>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   )

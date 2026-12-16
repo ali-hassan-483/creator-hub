@@ -13,6 +13,15 @@ export async function GET() {
   const userId = session.user.id
 
   try {
+    // 0. Check if user has an assigned VPS/IP
+    const userRecord = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        vpsId: true,
+        vps: { select: { id: true, ipAddress: true, label: true } },
+      },
+    })
+
     // 1. Fetch user channels with emails and usage
     const channels = await prisma.channel.findMany({
       where: { userId, removedAt: null },
@@ -75,6 +84,8 @@ export async function GET() {
     )
 
     return NextResponse.json({
+      hasVps: Boolean(userRecord?.vpsId),
+      vps: userRecord?.vps || null,
       channels: channels.map(c => {
         const wEmail = c.whopEmail?.trim().toLowerCase()
         const hasWhopCookies = wEmail ? configuredWhopEmails.has(wEmail) : false
@@ -134,6 +145,18 @@ export async function POST(req: NextRequest) {
       }
       await prisma.scheduledAutomation.delete({ where: { id: scheduleId } })
       return NextResponse.json({ success: true, message: 'Schedule cancelled successfully' })
+    }
+
+    // Require an assigned VPS/IP before starting or scheduling any upload automation
+    const currentUser = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { vpsId: true },
+    })
+    if (!currentUser?.vpsId) {
+      return NextResponse.json(
+        { error: 'You need an IP to start uploading. Please contact your administrator to assign a VPS/IP.' },
+        { status: 403 }
+      )
     }
 
     if (!channelIds || !Array.isArray(channelIds) || channelIds.length === 0) {

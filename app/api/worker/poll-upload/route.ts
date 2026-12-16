@@ -73,7 +73,15 @@ export async function GET(req: NextRequest) {
 
     let minWaitSeconds: number | null = null
 
-    for (const automation of pendingAutomations) {
+    // STRICT VPS CONCURRENCY LOCK:
+    // Only ONE automation (one user) may be running on a shared VPS at a time.
+    // If an automation is already 'running' on this VPS, process ONLY that running automation;
+    // any other user's 'queued' automation stays 'queued' and will not upload until the running one finishes.
+    const runningAutomations = pendingAutomations.filter((a) => a.status === 'running')
+    const automationsToProcess =
+      runningAutomations.length > 0 ? [runningAutomations[0]] : pendingAutomations
+
+    for (const automation of automationsToProcess) {
       const campaign = automation.campaign
       if (!campaign || campaign.status !== 'active') {
         // If campaign is inactive or deleted, mark automation cancelled
