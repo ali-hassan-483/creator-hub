@@ -476,6 +476,10 @@ def _find_link_input(target):
     <input placeholder="Paste a link" aria-label="Clip link">
     """
     candidates = [
+        target.locator("div[role='dialog'] input[type='url']").first,
+        target.locator("div[role='dialog'] input[inputmode='url']").first,
+        target.locator("input[type='url']").first,
+        target.locator("input[inputmode='url']").first,
         target.locator("input[aria-label='Clip link']").first,
         target.get_by_role("textbox", name="Clip link").first,
         target.locator("input[placeholder*='Paste a link' i]").first,
@@ -681,11 +685,11 @@ def _fill_submission_form(page, target, job_id: str, video_link: str):
     link_input.press("Backspace")
     human_wait(page, 200)
 
-    # 2. Fill link
+    # 2. Fill link using Playwright's native input pipeline (properly updates React controlled state)
     link_input.fill(video_link)
     human_wait(page, 500)
 
-    # 3. Check value and dispatch synthetic events so React hook registers it
+    # 3. Verify value actually stuck in input; if not, fallback to real keystroke typing + native setter
     val = ""
     try:
         val = link_input.input_value().strip()
@@ -693,22 +697,29 @@ def _fill_submission_form(page, target, job_id: str, video_link: str):
         pass
 
     if val != video_link:
-        # Fallback to realistic keystroke typing
+        print(f"[{job_id}] Input value mismatch after fill ('{val}') -- retyping with real keystrokes...")
         link_input.click(force=True)
         link_input.press("Control+A")
         link_input.press("Backspace")
         human_type(link_input, video_link)
         human_wait(page, 500)
 
-    # Dispatch native React input events to trigger Whop's YouTube link validation
     try:
-        link_input.evaluate("""(el, val) => {
-            el.value = val;
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-            el.dispatchEvent(new Event('change', { bubbles: true }));
-        }""", video_link)
+        val = link_input.input_value().strip()
     except Exception:
         pass
+
+    if val != video_link:
+        # Use React's native HTMLInputElement value setter so _valueTracker registers the change
+        try:
+            link_input.evaluate("""(el, val) => {
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                setter.call(el, val);
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+            }""", video_link)
+        except Exception:
+            pass
 
     # Wait for Whop's link validator to check URL
     human_wait(page, 1500)
@@ -734,6 +745,17 @@ def _fill_submission_form(page, target, job_id: str, video_link: str):
     else:
         label.click(force=True)
     human_wait(page, 600)
+
+    # Re-verify link input didn't get cleared when clicking checkbox
+    try:
+        current_val = link_input.input_value().strip()
+        if current_val != video_link:
+            print(f"[{job_id}] Link input cleared after checkbox ('{current_val}') -- re-filling...")
+            link_input.click(force=True)
+            link_input.fill(video_link)
+            human_wait(page, 800)
+    except Exception:
+        pass
 
     btn = _modal_submit_btn(target)
     if not _wait_submit_enabled(page, btn, 4):
