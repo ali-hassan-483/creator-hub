@@ -882,6 +882,10 @@ def _submit_for_approval(page, target, job_id: str, max_retries: int = 3):
             # 3. Inline red error paragraph (e.g. "30 minutes" timing error from screenshot)
             red_err = _get_inline_red_error(target, page)
             if red_err:
+                if "post a clip link" in red_err.lower():
+                    print(f"[{job_id}] ℹ️ Whop showed 'Post a clip link' after submit (form reset after submission) -- marking as submitted!")
+                    outcome = "done"
+                    break
                 outcome = "inline_red_error"
                 outcome_detail = red_err
                 break
@@ -923,6 +927,10 @@ def _submit_for_approval(page, target, job_id: str, max_retries: int = 3):
             return
         red_err = _get_inline_red_error(target, page)
         if red_err:
+            if "post a clip link" in red_err.lower():
+                print(f"[{job_id}] ℹ️ Whop showed 'Post a clip link' after timeout -- marking as submitted!")
+                _dismiss_success_confirmation(page, target, job_id)
+                return
             raise Exception(f"Submission failed: {red_err}")
         reasons = _get_failed_requirement_reasons(target)
         if reasons:
