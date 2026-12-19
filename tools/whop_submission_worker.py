@@ -595,41 +595,55 @@ def _get_failed_requirement_reasons(target) -> list:
 
 def _get_inline_red_error(target, page) -> str:
     """
-    Checks for inline red error messages that appear immediately after pasting the link.
-    E.g.: 'Posts have to be submitted within 30 minutes of going live...'
-    Returns error text if found, empty string otherwise.
+    Checks for inline red error messages INSIDE the active submission modal
+    (e.g. 'Posts have to be submitted within 30 minutes of going live...').
+    Never scans the outer page behind the modal so post-submit / background UI text
+    cannot cause false-positive failures.
     """
+    modal_ctx = None
     for ctx in [target, page]:
         if ctx is None:
             continue
-        for sel in INLINE_RED_ERROR_SELECTORS:
+        try:
+            dlg = ctx.locator("div[role='dialog']").last
+            if dlg.is_visible(timeout=300):
+                modal_ctx = dlg
+                break
+        except Exception:
+            continue
+
+    search_ctx = modal_ctx if modal_ctx is not None else target
+    if search_ctx is None:
+        return ""
+
+    for sel in INLINE_RED_ERROR_SELECTORS:
+        try:
+            loc = search_ctx.locator(sel).first
+            if loc.is_visible(timeout=300):
+                txt = (loc.text_content() or "").strip()
+                if txt and len(txt) > 5:
+                    return txt
+        except Exception:
+            continue
+
+    # Also check by computed color — any <p> or <span> with red computed color inside the modal
+    try:
+        candidates = search_ctx.locator("p, span").all()
+        for c in candidates[:40]:
             try:
-                loc = ctx.locator(sel).first
-                if loc.is_visible(timeout=300):
-                    txt = (loc.text_content() or "").strip()
-                    if txt and len(txt) > 5:
-                        return txt
+                if not c.is_visible():
+                    continue
+                txt = (c.text_content() or "").strip()
+                if not txt or len(txt) < 10:
+                    continue
+                color = c.evaluate("el => getComputedStyle(el).color")
+                # rgb(255, 51, 85) or similar red
+                if "255, 51" in color or "255, 0" in color:
+                    return txt
             except Exception:
                 continue
-
-        # Also check by computed color — any <p> or <span> with red computed color
-        try:
-            candidates = ctx.locator("p, span").all()
-            for c in candidates[:40]:
-                try:
-                    if not c.is_visible():
-                        continue
-                    txt = (c.text_content() or "").strip()
-                    if not txt or len(txt) < 10:
-                        continue
-                    color = c.evaluate("el => getComputedStyle(el).color")
-                    # rgb(255, 51, 85) or similar red
-                    if "255, 51" in color or "255, 0" in color:
-                        return txt
-                except Exception:
-                    continue
-        except Exception:
-            pass
+    except Exception:
+        pass
     return ""
 
 
@@ -860,23 +874,23 @@ def _submit_for_approval(page, target, job_id: str, max_retries: int = 3):
                 outcome = "done"
                 break
 
-            # 2. Inline red error paragraph (e.g. "30 minutes" timing error from screenshot)
+            # 2. Modal closed without Done → treat as success (check BEFORE error scan!)
+            if not _is_modal_open(target):
+                outcome = "done"
+                break
+
+            # 3. Inline red error paragraph (e.g. "30 minutes" timing error from screenshot)
             red_err = _get_inline_red_error(target, page)
             if red_err:
                 outcome = "inline_red_error"
                 outcome_detail = red_err
                 break
 
-            # 3. Requirement validation dot failures
+            # 4. Requirement validation dot failures
             reasons = _get_failed_requirement_reasons(target)
             if reasons:
                 outcome = "validation_failed"
                 outcome_detail = "; ".join(reasons)
-                break
-
-            # 4. Modal closed without Done → treat as success
-            if not _is_modal_open(target):
-                outcome = "done"
                 break
 
             # 5. Button text reverted back to "Submit clip" → retry
