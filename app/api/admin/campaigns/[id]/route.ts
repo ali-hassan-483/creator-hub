@@ -93,6 +93,17 @@ export async function PATCH(
       }
     }
 
+    const updatedCfg = (updated.config as Record<string, any>) || {}
+    if (updated.status === 'active' && updatedCfg.readyToPost === 'yes') {
+      import('@/tools/title-pool-manager').then(({ syncReadyToPostCampaign }) => {
+        syncReadyToPostCampaign(id, {
+          ...updatedCfg,
+          campaignName: updated.name,
+          niche: updatedCfg.niche || 'general',
+        }).catch((e) => console.error('[Campaign PATCH] ReadyToPost sync error:', e))
+      })
+    }
+
     return NextResponse.json(updated)
   } catch (err: any) {
     if (err.name === 'ZodError') return NextResponse.json({ error: err.errors[0]?.message || 'Validation error' }, { status: 400 })

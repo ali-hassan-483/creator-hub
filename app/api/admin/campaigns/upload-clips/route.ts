@@ -34,9 +34,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Campaign not found' }, { status: 404 })
     }
 
-    const destinationDir = targetType === 'clips'
-      ? getClipsDir(campaignId)
-      : getSourcesDir(campaignId)
+    const cfg = (campaign.config as Record<string, any>) || {}
+    const forceSourcesForSubtitleBurn =
+      cfg.readyToPost === 'yes' && cfg.readyToPostSubtitles === 'yes'
+    const destinationDir =
+      targetType === 'clips' && !forceSourcesForSubtitleBurn
+        ? getClipsDir(campaignId)
+        : getSourcesDir(campaignId)
 
     fs.mkdirSync(destinationDir, { recursive: true })
 
@@ -58,6 +62,16 @@ export async function POST(req: NextRequest) {
 
       fs.writeFileSync(targetPath, buffer)
       uploadedFiles.push(safeName)
+    }
+
+    if (cfg.readyToPost === 'yes') {
+      import('@/tools/title-pool-manager').then(({ syncReadyToPostCampaign }) => {
+        syncReadyToPostCampaign(campaignId, {
+          ...cfg,
+          campaignName: campaign.name,
+          niche: cfg.niche || 'general',
+        }).catch((e) => console.error('[Upload Clips API] ReadyToPost sync error:', e))
+      })
     }
 
     const currentClips = countEditedClips(campaignId)

@@ -206,6 +206,20 @@ export async function burnSubtitlesOnReadyClip(
   return true
 }
 
+function isClipAlreadySubtitled(dir: string, clipFile: string): boolean {
+  const metaFile = clipFile.replace(/\.[^.]+$/, '.meta.json')
+  const metaPath = path.join(dir, metaFile)
+  if (!fs.existsSync(metaPath)) return false
+  try {
+    const data = JSON.parse(fs.readFileSync(metaPath, 'utf8'))
+    return data?.subtitledOnly === true
+  } catch {
+    return false
+  }
+}
+
+const activeReadySyncs = new Set<string>()
+
 /**
  * Synchronizes a "Ready to Post" campaign:
  * 1. Copies any source videos from sourcesDir directly to clipsDir (or burns subtitles only if readyToPostSubtitles === 'yes').
@@ -216,6 +230,12 @@ export async function syncReadyToPostCampaign(
   campaignId: string,
   cfg: Record<string, any>
 ): Promise<{ clipsReady: number; titlesUnused: number }> {
+  if (activeReadySyncs.has(campaignId)) {
+    const stats = getTitlePoolStats(campaignId)
+    return { clipsReady: 0, titlesUnused: stats.unused }
+  }
+  activeReadySyncs.add(campaignId)
+  try {
   const sourcesDir = getSourcesDir(campaignId)
   const rootClipsDir = getClipsDir(campaignId)
   const burnSubtitles = cfg.readyToPostSubtitles === 'yes'
@@ -245,10 +265,18 @@ export async function syncReadyToPostCampaign(
 
       if (burnSubtitles) {
         const primaryDest = path.join(targetClipDirs[0], file)
-        if (!fs.existsSync(primaryDest)) {
+        const alreadySubtitled = fs.existsSync(primaryDest) && isClipAlreadySubtitled(targetClipDirs[0], file)
+        if (!alreadySubtitled) {
           try {
             console.log(`[ReadyToPost:Subtitles:${campaignId}] Burning subtitles onto ${file}...`)
-            await burnSubtitlesOnReadyClip(srcPath, primaryDest, campaignId, cfg)
+            const burned = await burnSubtitlesOnReadyClip(srcPath, primaryDest, campaignId, cfg)
+            if (burned) {
+              // Remove stale meta if existed so new meta marks subtitledOnly: true
+              const oldMeta = path.join(targetClipDirs[0], file.replace(/\.[^.]+$/, '.meta.json'))
+              if (fs.existsSync(oldMeta)) {
+                try { fs.unlinkSync(oldMeta) } catch {}
+              }
+            }
           } catch (e) {
             console.warn(`[ReadyToPost:Subtitles:${campaignId}] Failed processing ${file}:`, e)
           }
@@ -256,7 +284,8 @@ export async function syncReadyToPostCampaign(
         // Copy burned clip to any additional target platforms
         for (let i = 1; i < targetClipDirs.length; i++) {
           const extraDest = path.join(targetClipDirs[i], file)
-          if (!fs.existsSync(extraDest) && fs.existsSync(primaryDest)) {
+          const extraSubtitled = fs.existsSync(extraDest) && isClipAlreadySubtitled(targetClipDirs[i], file)
+          if (!extraSubtitled && fs.existsSync(primaryDest)) {
             try {
               fs.copyFileSync(primaryDest, extraDest)
             } catch {}
@@ -318,5 +347,8 @@ export async function syncReadyToPostCampaign(
   return {
     clipsReady: totalClipsReady,
     titlesUnused: stats.unused,
+  }
+  } finally {
+    activeReadySyncs.delete(campaignId)
   }
 }

@@ -423,7 +423,7 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        if (isReadyToPost && !hasMp4(clipsDir)) {
+        if (isReadyToPost && !hasMp4(clipsDir) && cfg.readyToPostSubtitles !== 'yes') {
           // Fall back to sources directory (ready-to-post = upload sources as-is)
           const sourcesDir = getSourcesDir(campaign.id)
           if (hasMp4(sourcesDir)) {
