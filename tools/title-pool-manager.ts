@@ -238,7 +238,25 @@ export async function syncReadyToPostCampaign(
     const stats = getTitlePoolStats(campaignId)
     return { clipsReady: 0, titlesUnused: stats.unused }
   }
+
+  // Cross-container disk lock so web and worker-editor don't burn the same campaign simultaneously
+  const lockPath = path.join(getCampaignDir(campaignId), '.ready_sync.lock')
+  if (fs.existsSync(lockPath)) {
+    try {
+      const stat = fs.statSync(lockPath)
+      if (Date.now() - stat.mtimeMs < 10 * 60 * 1000) {
+        const stats = getTitlePoolStats(campaignId)
+        return { clipsReady: 0, titlesUnused: stats.unused }
+      }
+    } catch {}
+  }
+
   activeReadySyncs.add(campaignId)
+  try {
+    fs.mkdirSync(getCampaignDir(campaignId), { recursive: true })
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, time: new Date().toISOString() }))
+  } catch {}
+
   try {
   const sourcesDir = getSourcesDir(campaignId)
   const rootClipsDir = getClipsDir(campaignId)
@@ -254,6 +272,35 @@ export async function syncReadyToPostCampaign(
     }
   }
 
+  // Ensure 100 titles in pool BEFORE processing clips so each burned clip gets .meta.json immediately
+  try {
+    await ensureTitlesPool(campaignId, cfg, POOL_TARGET_SIZE)
+  } catch (e: any) {
+    console.warn(`[ReadyToPost:${campaignId}] Title pool pre-fill warning:`, e?.message || e)
+  }
+
+  const attachMetaIfMissing = (dir: string, clipFile: string, isSubtitled: boolean) => {
+    const metaFile = clipFile.replace(/\.[^.]+$/, '.meta.json')
+    const metaPath = path.join(dir, metaFile)
+    if (fs.existsSync(metaPath)) return
+    const pooled = getNextTitleFromPool(campaignId, 'auto_sync')
+    fs.writeFileSync(
+      metaPath,
+      JSON.stringify({
+        clipId: clipFile.replace(/\.[^.]+$/, ''),
+        videoPath: path.join(dir, clipFile),
+        title: pooled?.title || `${cfg.campaignName || 'Clip'} #${clipFile.replace(/\.[^.]+$/, '')}`,
+        description: pooled?.description || cfg.predefinedDescription || '#shorts #viral',
+        onScreenText: pooled?.onScreenText || '',
+        hashtags: pooled?.hashtags || ['shorts', 'viral'],
+        createdAt: new Date().toISOString(),
+        readyToPost: true,
+        subtitledOnly: isSubtitled,
+      }, null, 2),
+      'utf8'
+    )
+  }
+
   const postedDir = path.join(rootClipsDir, 'posted')
   const postedFiles = new Set(fs.existsSync(postedDir) ? fs.readdirSync(postedDir) : [])
 
@@ -266,6 +313,11 @@ export async function syncReadyToPostCampaign(
     for (const file of sourceVideos) {
       if (postedFiles.has(file)) continue
       const srcPath = path.join(sourcesDir, file)
+
+      // Refresh lock mtime so other container knows we are actively working
+      try {
+        fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, time: new Date().toISOString() }))
+      } catch {}
 
       if (burnSubtitles) {
         const primaryDest = path.join(targetClipDirs[0], file)
@@ -281,6 +333,7 @@ export async function syncReadyToPostCampaign(
               if (fs.existsSync(oldMeta)) {
                 try { fs.unlinkSync(oldMeta) } catch {}
               }
+              attachMetaIfMissing(targetClipDirs[0], file, true)
             }
           } catch (e) {
             console.warn(`[ReadyToPost:Subtitles:${campaignId}] Failed processing ${file}:`, e)
@@ -298,6 +351,7 @@ export async function syncReadyToPostCampaign(
                 if (fs.existsSync(oldExtraMeta)) {
                   try { fs.unlinkSync(oldExtraMeta) } catch {}
                 }
+                attachMetaIfMissing(targetClipDirs[i], file, true)
               } catch {}
             }
           }
@@ -316,10 +370,7 @@ export async function syncReadyToPostCampaign(
     }
   }
 
-  // 2. Ensure 100 titles in pool
-  await ensureTitlesPool(campaignId, cfg, POOL_TARGET_SIZE)
-
-  // 3. For any clip in targetClipDirs that doesn't have .meta.json, attach one from pool
+  // 2. For any remaining clips in targetClipDirs that don't have .meta.json, attach one from pool
   let totalClipsReady = 0
   for (const dir of targetClipDirs) {
     const allClips = fs
@@ -328,29 +379,7 @@ export async function syncReadyToPostCampaign(
     totalClipsReady += allClips.length
 
     for (const clipFile of allClips) {
-      const metaFile = clipFile.replace(/\.[^.]+$/, '.meta.json')
-      const metaPath = path.join(dir, metaFile)
-
-      if (!fs.existsSync(metaPath)) {
-        const pooled = getNextTitleFromPool(campaignId, 'auto_sync')
-        if (pooled) {
-          fs.writeFileSync(
-            metaPath,
-            JSON.stringify({
-              clipId: clipFile.replace(/\.[^.]+$/, ''),
-              videoPath: path.join(dir, clipFile),
-              title: pooled.title,
-              description: pooled.description,
-              onScreenText: pooled.onScreenText || '',
-              hashtags: pooled.hashtags || ['shorts', 'viral'],
-              createdAt: new Date().toISOString(),
-              readyToPost: true,
-              subtitledOnly: burnSubtitles,
-            }, null, 2),
-            'utf8'
-          )
-        }
-      }
+      attachMetaIfMissing(dir, clipFile, burnSubtitles)
     }
   }
 
@@ -361,5 +390,8 @@ export async function syncReadyToPostCampaign(
   }
   } finally {
     activeReadySyncs.delete(campaignId)
+    try {
+      if (fs.existsSync(lockPath)) fs.unlinkSync(lockPath)
+    } catch {}
   }
 }
