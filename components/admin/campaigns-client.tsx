@@ -1231,10 +1231,12 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                                       <div className="flex items-center justify-between text-[10px] text-muted-foreground mb-0.5">
                                         <span className="font-semibold uppercase tracking-wider text-[9px]">Clips Pool</span>
                                         <span className="font-mono text-[10px] font-bold">
-                                          {isReadyToPost ? 'Unlimited' : (
-                                            (hasYt && hasIg)
-                                              ? `YT:${ytCount} IG:${igCount}`
-                                              : `${totalCount}/100`
+                                          {isReadyToPost && cfg.readyToPostSubtitles !== 'yes' ? 'Unlimited' : (
+                                            isReadyToPost && cfg.readyToPostSubtitles === 'yes'
+                                              ? `${Math.max(ytCount, igCount)}/${ss.sourceCount || 0} Subtitled`
+                                              : (hasYt && hasIg)
+                                                ? `YT:${ytCount} IG:${igCount}`
+                                                : `${totalCount}/100`
                                           )}
                                         </span>
                                       </div>
@@ -1276,7 +1278,9 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                                               <CheckCircle2 size={10} />
                                               <span>
                                                 {isReadyToPost
-                                                  ? 'Ready to Post (Unlimited)'
+                                                  ? (cfg.readyToPostSubtitles === 'yes'
+                                                      ? `Subtitled (${Math.max(ytCount, igCount)}/${ss.sourceCount || 0})`
+                                                      : 'Ready to Post (Unlimited)')
                                                   : `${ss.editingApproved ? 'Auto-Editing Active' : 'Ready'} (${totalCount})`}
                                               </span>
                                             </span>
@@ -1419,7 +1423,7 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                       <td className="px-5 py-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           {/* Available Clips Badge in Admin - per-platform */}
-                          {isReadyToPost ? (
+                          {isReadyToPost && cfg.readyToPostSubtitles !== 'yes' ? (
                             <span
                               className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20"
                               title="Ready to post campaign: unlimited clips"

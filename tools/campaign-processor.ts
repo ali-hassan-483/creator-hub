@@ -169,6 +169,44 @@ function countFinalMp4InDir(dir: string): number {
     .length
 }
 
+function countReadyMp4InDir(dir: string, requireSubtitled: boolean): number {
+  if (!fs.existsSync(dir)) return 0
+  return fs.readdirSync(dir).filter((f) => {
+    if (!/\.(mp4|mov|mkv|webm)$/i.test(f) || f.startsWith('.')) return false
+    if (!requireSubtitled) return true
+    const metaPath = path.join(dir, f.replace(/\.[^.]+$/, '.meta.json'))
+    if (!fs.existsSync(metaPath)) return false
+    try {
+      const m = JSON.parse(fs.readFileSync(metaPath, 'utf8'))
+      return m?.subtitledOnly === true
+    } catch {
+      return false
+    }
+  }).length
+}
+
+/** Count clips for Ready-to-Post campaigns (optionally filtered to subtitledOnly clips) */
+export function countReadyToPostClips(
+  campaignId: string,
+  platform?: 'youtube' | 'instagram',
+  requireSubtitled = false
+): number {
+  if (platform === 'instagram') {
+    return countReadyMp4InDir(getClipsDir(campaignId, 'instagram'), requireSubtitled)
+  }
+  if (platform === 'youtube') {
+    return (
+      countReadyMp4InDir(getClipsDir(campaignId, 'youtube'), requireSubtitled) +
+      countReadyMp4InDir(getClipsDir(campaignId), requireSubtitled)
+    )
+  }
+  return (
+    countReadyMp4InDir(getClipsDir(campaignId), requireSubtitled) +
+    countReadyMp4InDir(getClipsDir(campaignId, 'youtube'), requireSubtitled) +
+    countReadyMp4InDir(getClipsDir(campaignId, 'instagram'), requireSubtitled)
+  )
+}
+
 /** Count how many edited clips exist for a campaign (optionally filtered by platform) */
 export function countEditedClips(campaignId: string, platform?: 'youtube' | 'instagram'): number {
   if (platform === 'instagram') {

@@ -70,7 +70,7 @@ export function CampaignsCatalogClient({ initialCampaigns }: CampaignsCatalogCli
             const yt = getPlatformGuidelines(c.config, 'youtube')
             const ig = getPlatformGuidelines(c.config, 'instagram')
             const goalViews = Number(c.minViews || yt.minViews || ig.minViews || 0)
-            const isReadyToPost = c.config?.readyToPost === 'yes'
+            const isReadyToPost = c.config?.readyToPost === 'yes' && c.config?.readyToPostSubtitles !== 'yes'
 
             return (
               <div
@@ -173,7 +173,7 @@ export function CampaignsCatalogClient({ initialCampaigns }: CampaignsCatalogCli
         const hasIg = platforms.includes('instagram')
         const yt = getPlatformGuidelines(selectedCampaign.config, 'youtube')
         const ig = getPlatformGuidelines(selectedCampaign.config, 'instagram')
-        const isReadyToPost = selectedCampaign.config?.readyToPost === 'yes'
+        const isReadyToPost = selectedCampaign.config?.readyToPost === 'yes' && selectedCampaign.config?.readyToPostSubtitles !== 'yes'
 
         return (
           <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">

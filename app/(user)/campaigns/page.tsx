@@ -1,7 +1,7 @@
 import { requireUser } from '@/lib/auth-helpers'
 import { prisma } from '@/lib/db'
 import { CampaignsCatalogClient } from '@/components/user/campaigns-catalog-client'
-import { countEditedClips } from '@/tools/campaign-processor'
+import { countEditedClips, countReadyToPostClips } from '@/tools/campaign-processor'
 import { Megaphone } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
@@ -30,18 +30,29 @@ export default async function UserCampaignsPage() {
     },
   })
 
-  const formatted = campaigns.map((c) => ({
-    id: c.id,
-    name: c.name,
-    description: c.description,
-    status: c.status,
-    minViews: c.minViews,
-    config: c.config,
-    availableClips: countEditedClips(c.id, 'youtube') + countEditedClips(c.id, 'instagram'),
-    ytClips: countEditedClips(c.id, 'youtube'),
-    igClips: countEditedClips(c.id, 'instagram'),
-    createdAt: c.createdAt.toISOString(),
-  }))
+  const formatted = campaigns.map((c) => {
+    const cfg = (c.config || {}) as Record<string, any>
+    const isReady = cfg.readyToPost === 'yes'
+    const requireSubtitled = cfg.readyToPostSubtitles === 'yes'
+    const ytClips = isReady
+      ? countReadyToPostClips(c.id, 'youtube', requireSubtitled)
+      : countEditedClips(c.id, 'youtube')
+    const igClips = isReady
+      ? countReadyToPostClips(c.id, 'instagram', requireSubtitled)
+      : countEditedClips(c.id, 'instagram')
+    return {
+      id: c.id,
+      name: c.name,
+      description: c.description,
+      status: c.status,
+      minViews: c.minViews,
+      config: c.config,
+      availableClips: ytClips + igClips,
+      ytClips,
+      igClips,
+      createdAt: c.createdAt.toISOString(),
+    }
+  })
 
   return (
     <div className="p-6 space-y-6 max-w-7xl mx-auto">
