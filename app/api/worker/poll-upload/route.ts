@@ -450,7 +450,20 @@ export async function GET(req: NextRequest) {
 
         const allClips = fs
           .readdirSync(clipsDir)
-          .filter((f) => f.endsWith('.mp4') && !postedFiles.has(f) && !inProgressClips.has(f))
+          .filter((f) => {
+            if (!f.endsWith('.mp4') || postedFiles.has(f) || inProgressClips.has(f)) return false
+            if (isReadyToPost && cfg.readyToPostSubtitles === 'yes') {
+              const metaPath = path.join(clipsDir, f.replace(/\.mp4$/, '.meta.json'))
+              if (!fs.existsSync(metaPath)) return false
+              try {
+                const m = JSON.parse(fs.readFileSync(metaPath, 'utf8'))
+                return m?.subtitledOnly === true
+              } catch {
+                return false
+              }
+            }
+            return true
+          })
 
         if (allClips.length === 0) {
           console.warn(`[Worker Poll] No available (unreserved) clips left in campaign ${campaign.name} (${inProgressClips.size} currently in-progress)${usingSourcesDir ? ' [sources dir]' : ''}`)
