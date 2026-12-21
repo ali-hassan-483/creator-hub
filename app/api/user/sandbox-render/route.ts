@@ -242,12 +242,15 @@ async function executeSandboxRender(jobId: string, campaignId: string) {
       console.warn(`[SandboxRender] ⚠️ No logo found — clip will render without logo`)
     }
 
+    const isOnScreenEnabled = cfg.enableOnScreenText !== 'no'
     const poolLines = String(cfg.onScreenTextPool || '')
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter(Boolean)
     const isSingleStatic = cfg.singleOnScreenTextOnly === 'yes'
-    const onScreenTextVal = isSingleStatic
+    const onScreenTextVal = !isOnScreenEnabled
+      ? ''
+      : isSingleStatic
       ? (poolLines[0] || '')
       : (poolLines.length > 0
           ? poolLines[Math.floor(Math.random() * poolLines.length)]

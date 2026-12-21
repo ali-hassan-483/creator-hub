@@ -59,6 +59,7 @@ const defaultFormState = {
   // Rules & Source Material (Screenshot 2)
   fixYoutubeMentions: 'no' as 'no' | 'yes',
   youtubeMentionChannel: '',
+  fixInstagramMentions: 'no' as 'no' | 'yes',
   whopChannelName: '',
   cpm: '',
   enablePendingTasks: 'disabled' as 'disabled' | 'enabled',
@@ -99,6 +100,7 @@ const defaultFormState = {
   frameBackgroundColor: '#000000',
 
   // On-Screen Text & Content AI (Screenshot 3 & 4)
+  enableOnScreenText: 'yes' as 'yes' | 'no',
   onScreenTextPool: '',
   singleOnScreenTextOnly: 'no' as 'no' | 'yes',
   ftcDisclosure: '',
@@ -571,8 +573,9 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
         ? ['youtube', 'instagram']
         : [formData.platformOption]
 
-    const ytMention = formData.youtubeMentionChannel.trim()
-    const igMention = formData.instagramMention.trim()
+    const ytMention = formData.fixYoutubeMentions === 'yes' ? formData.youtubeMentionChannel.trim() : ''
+    const igMention = formData.fixInstagramMentions === 'yes' ? formData.instagramMention.trim() : ''
+    const isOnScreenEnabled = formData.enableOnScreenText === 'yes' && formData.readyToPost !== 'yes'
     const ytCpm = formData.youtubeCpm.trim() || formData.cpm.trim()
     const igCpm = formData.instagramCpm.trim() || formData.cpm.trim()
     const ytMinViews = Number(formData.youtubeMinViews) || Number(formData.minViews) || 0
@@ -582,7 +585,7 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
       mention: ytMention,
       cpm: ytCpm,
       minViews: ytMinViews,
-      onScreenTextGuide: formData.youtubeOnScreenTextAiGuide.trim() || formData.onScreenTextAiGuide.trim(),
+      onScreenTextGuide: isOnScreenEnabled ? (formData.youtubeOnScreenTextAiGuide.trim() || formData.onScreenTextAiGuide.trim()) : '',
       titleGuide: formData.youtubeTitlesAiGuide.trim() || formData.titlesAiGuide.trim(),
       descriptionGuide: formData.youtubeDescriptionsAiGuide.trim() || formData.descriptionsAiGuide.trim(),
     }
@@ -591,7 +594,7 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
       mention: igMention,
       cpm: igCpm,
       minViews: igMinViews,
-      onScreenTextGuide: formData.instagramOnScreenTextAiGuide.trim() || formData.onScreenTextAiGuide.trim(),
+      onScreenTextGuide: isOnScreenEnabled ? (formData.instagramOnScreenTextAiGuide.trim() || formData.onScreenTextAiGuide.trim()) : '',
       captionGuide: formData.instagramCaptionGuide.trim() || formData.titlesAiGuide.trim(),
       descriptionGuide: formData.instagramDescriptionsAiGuide.trim() || formData.descriptionsAiGuide.trim(),
     }
@@ -608,6 +611,7 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
       submissionLink: formData.submissionLink.trim(),
       fixYoutubeMentions: formData.fixYoutubeMentions,
       youtubeMentionChannel: ytMention,
+      fixInstagramMentions: formData.fixInstagramMentions,
       instagramMention: igMention,
       whopChannelName: formData.whopChannelName.trim(),
       cpm: ytCpm || igCpm || formData.cpm.trim(),
@@ -628,10 +632,11 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
       volumeMultiplier: Number(formData.volumeMultiplier) || 1.0,
       hookVideoUrls: formData.hookVideoUrls.trim(),
       ctaVideoUrls: formData.ctaVideoUrls.trim(),
-      onScreenTextPool: formData.onScreenTextPool.trim(),
+      onScreenTextPool: isOnScreenEnabled ? formData.onScreenTextPool.trim() : '',
+      enableOnScreenText: formData.enableOnScreenText,
       singleOnScreenTextOnly: formData.singleOnScreenTextOnly,
       ftcDisclosure: formData.ftcDisclosure.trim(),
-      onScreenTextAiGuide: formData.onScreenTextAiGuide.trim(),
+      onScreenTextAiGuide: isOnScreenEnabled ? formData.onScreenTextAiGuide.trim() : '',
       onScreenMaxCharacters: Number(formData.onScreenMaxCharacters) || 50,
       titlesAiGuide: formData.titlesAiGuide.trim(),
       descriptionsAiGuide: formData.descriptionsAiGuide.trim(),
@@ -758,12 +763,14 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
       youtubeTitlesAiGuide: ytGuide.titleGuide || cfg.titlesAiGuide || '',
       youtubeDescriptionsAiGuide: ytGuide.descriptionGuide || cfg.descriptionsAiGuide || '',
 
+      fixInstagramMentions: (cfg.fixInstagramMentions as 'no' | 'yes') || (igGuide.mention || cfg.instagramMention ? 'yes' : 'no'),
       instagramMention: igGuide.mention || cfg.instagramMention || '',
       instagramCpm: igGuide.cpm ? String(igGuide.cpm) : '',
       instagramMinViews: igGuide.minViews !== undefined ? igGuide.minViews : 0,
       instagramOnScreenTextAiGuide: igGuide.onScreenTextGuide || '',
       instagramCaptionGuide: igGuide.captionGuide || igGuide.titleGuide || '',
       instagramDescriptionsAiGuide: igGuide.descriptionGuide || '',
+      enableOnScreenText: (cfg.enableOnScreenText as 'yes' | 'no') || 'yes',
       enablePendingTasks: (cfg.enablePendingTasks as 'disabled' | 'enabled') || 'disabled',
       sourceVideoUrls: cfg.sourceVideoUrls || '',
       specifyTimeRanges: cfg.specifyTimeRanges ?? false,
@@ -1627,28 +1634,70 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                       onChange={(e: any) => setFormData({ ...formData, readyToPost: e.target.value })}
                       className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                     >
-                      <option value="no">No (Preview / Test mode)</option>
-                      <option value="yes">Yes (Ready to post)</option>
+                      <option value="no">No (Auto-Edit / Re-Cut clips)</option>
+                      <option value="yes">Yes (Pre-edited ready to post)</option>
                     </select>
                   </div>
 
-                  {formData.readyToPost === 'yes' && (
+                  {formData.readyToPost === 'yes' ? (
                     <div>
                       <label className="block text-xs font-medium text-foreground mb-1">
-                        Pre-Edited Clips: Burn Subtitles?
+                        Video par Subtitle Laga Hai?
                       </label>
                       <select
                         value={formData.readyToPostSubtitles}
-                        onChange={(e: any) => setFormData({ ...formData, readyToPostSubtitles: e.target.value })}
+                        onChange={(e: any) => {
+                          const val = e.target.value as 'no' | 'yes'
+                          setFormData({
+                            ...formData,
+                            readyToPostSubtitles: val,
+                            enableSubtitles: val === 'yes' ? 'Always Burn Subtitles' : 'Disabled (Fallback to AI Captions)',
+                          })
+                        }}
                         className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                       >
-                        <option value="no">No (Upload as-is, no re-encode)</option>
-                        <option value="yes">Yes (Add Subtitles Only — keep original video)</option>
+                        <option value="no">Yes, Subtitle Already Laga Hai (Upload as-is)</option>
+                        <option value="yes">No, Subtitles Add Karne Hain (Burn Subtitles Only)</option>
                       </select>
                       <p className="text-[10px] text-muted-foreground mt-1">
-                        Video ko bina cut/crop kiye neeche wali Subtitle Settings se subtitles burn karega.
+                        Agar subtitle pehle se nahi laga to sirf subtitles burn honge (no cut/crop).
                       </p>
                     </div>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="block text-xs font-medium text-foreground mb-1">
+                          Subtitles on Video?
+                        </label>
+                        <select
+                          value={formData.enableSubtitles.toLowerCase().startsWith('disabled') ? 'no' : 'yes'}
+                          onChange={(e) =>
+                            setFormData({
+                              ...formData,
+                              enableSubtitles: e.target.value === 'yes' ? 'Always Burn Subtitles' : 'Disabled (Fallback to AI Captions)',
+                            })
+                          }
+                          className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                        >
+                          <option value="yes">Yes — Burn Subtitles on Clips</option>
+                          <option value="no">No — Already Has Subtitles / Off</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-foreground mb-1">
+                          On-Screen Text Hook?
+                        </label>
+                        <select
+                          value={formData.enableOnScreenText}
+                          onChange={(e: any) => setFormData({ ...formData, enableOnScreenText: e.target.value })}
+                          className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                        >
+                          <option value="yes">Yes — Show On-Screen Text</option>
+                          <option value="no">No — Off (Hide On-Screen Text & Guides)</option>
+                        </select>
+                      </div>
+                    </>
                   )}
 
                   <div>
@@ -1745,17 +1794,33 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-xs font-medium text-foreground mb-1">
-                          YouTube Channel Mention
+                          YouTube Mention Required?
                         </label>
-                        <input
-                          type="text"
-                          placeholder="e.g. @SEGA_West"
-                          value={formData.youtubeMentionChannel}
-                          onChange={(e) => setFormData({ ...formData, youtubeMentionChannel: e.target.value })}
-                          className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-red-500/50"
-                        />
-                        <p className="text-[10px] text-muted-foreground mt-0.5">Handle to tag on YouTube</p>
+                        <select
+                          value={formData.fixYoutubeMentions}
+                          onChange={(e: any) => setFormData({ ...formData, fixYoutubeMentions: e.target.value })}
+                          className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-red-500/50"
+                        >
+                          <option value="no">No Mention</option>
+                          <option value="yes">Yes — Mention Channel</option>
+                        </select>
                       </div>
+
+                      {formData.fixYoutubeMentions === 'yes' && (
+                        <div>
+                          <label className="block text-xs font-medium text-foreground mb-1">
+                            YouTube Channel Handle
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="e.g. @SEGA_West"
+                            value={formData.youtubeMentionChannel}
+                            onChange={(e) => setFormData({ ...formData, youtubeMentionChannel: e.target.value })}
+                            className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-red-500/50"
+                          />
+                          <p className="text-[10px] text-muted-foreground mt-0.5">Handle to tag on YouTube</p>
+                        </div>
+                      )}
 
                       <div>
                         <label className="block text-xs font-medium text-foreground mb-1">
@@ -1787,17 +1852,19 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                      <div>
-                        <label className="block text-xs font-medium text-foreground mb-1">YouTube On-Screen Text Guide</label>
-                        <textarea
-                          rows={2}
-                          placeholder="Hook guidelines for YouTube..."
-                          value={formData.youtubeOnScreenTextAiGuide}
-                          onChange={(e) => setFormData({ ...formData, youtubeOnScreenTextAiGuide: e.target.value })}
-                          className="w-full p-2 bg-background border border-input rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-red-500/50"
-                        />
-                      </div>
+                    <div className={`grid grid-cols-1 ${formData.enableOnScreenText === 'yes' && formData.readyToPost !== 'yes' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3 pt-1`}>
+                      {formData.enableOnScreenText === 'yes' && formData.readyToPost !== 'yes' && (
+                        <div>
+                          <label className="block text-xs font-medium text-foreground mb-1">YouTube On-Screen Text Guide</label>
+                          <textarea
+                            rows={2}
+                            placeholder="Hook guidelines for YouTube..."
+                            value={formData.youtubeOnScreenTextAiGuide}
+                            onChange={(e) => setFormData({ ...formData, youtubeOnScreenTextAiGuide: e.target.value })}
+                            className="w-full p-2 bg-background border border-input rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-red-500/50"
+                          />
+                        </div>
+                      )}
                       <div>
                         <label className="block text-xs font-medium text-foreground mb-1">YouTube Titles AI Guide</label>
                         <textarea
@@ -1835,17 +1902,33 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-xs font-medium text-foreground mb-1">
-                          Instagram Account Mention
+                          Instagram Mention Required?
                         </label>
-                        <input
-                          type="text"
-                          placeholder="e.g. @sega"
-                          value={formData.instagramMention}
-                          onChange={(e) => setFormData({ ...formData, instagramMention: e.target.value })}
-                          className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-fuchsia-500/50"
-                        />
-                        <p className="text-[10px] text-muted-foreground mt-0.5">Handle to tag on Instagram</p>
+                        <select
+                          value={formData.fixInstagramMentions}
+                          onChange={(e: any) => setFormData({ ...formData, fixInstagramMentions: e.target.value })}
+                          className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-fuchsia-500/50"
+                        >
+                          <option value="no">No Mention</option>
+                          <option value="yes">Yes — Mention Account</option>
+                        </select>
                       </div>
+
+                      {formData.fixInstagramMentions === 'yes' && (
+                        <div>
+                          <label className="block text-xs font-medium text-foreground mb-1">
+                            Instagram Account Handle
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="e.g. @sega"
+                            value={formData.instagramMention}
+                            onChange={(e) => setFormData({ ...formData, instagramMention: e.target.value })}
+                            className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-fuchsia-500/50"
+                          />
+                          <p className="text-[10px] text-muted-foreground mt-0.5">Handle to tag on Instagram</p>
+                        </div>
+                      )}
 
                       <div>
                         <label className="block text-xs font-medium text-foreground mb-1">
@@ -1877,17 +1960,19 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                      <div>
-                        <label className="block text-xs font-medium text-foreground mb-1">Instagram On-Screen Text Guide</label>
-                        <textarea
-                          rows={2}
-                          placeholder="Reels on-screen text hook..."
-                          value={formData.instagramOnScreenTextAiGuide}
-                          onChange={(e) => setFormData({ ...formData, instagramOnScreenTextAiGuide: e.target.value })}
-                          className="w-full p-2 bg-background border border-input rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-fuchsia-500/50"
-                        />
-                      </div>
+                    <div className={`grid grid-cols-1 ${formData.enableOnScreenText === 'yes' && formData.readyToPost !== 'yes' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3 pt-1`}>
+                      {formData.enableOnScreenText === 'yes' && formData.readyToPost !== 'yes' && (
+                        <div>
+                          <label className="block text-xs font-medium text-foreground mb-1">Instagram On-Screen Text Guide</label>
+                          <textarea
+                            rows={2}
+                            placeholder="Reels on-screen text hook..."
+                            value={formData.instagramOnScreenTextAiGuide}
+                            onChange={(e) => setFormData({ ...formData, instagramOnScreenTextAiGuide: e.target.value })}
+                            className="w-full p-2 bg-background border border-input rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-fuchsia-500/50"
+                          />
+                        </div>
+                      )}
                       <div>
                         <label className="block text-xs font-medium text-foreground mb-1">Instagram Caption & Hook Guide</label>
                         <textarea
@@ -2000,6 +2085,7 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
               </div>
 
               {/* SECTION 3: CONTINUOUS RANDOM CLIP EDITING (BRAND-SAFE WHOP SHORTS STYLE) */}
+              {formData.readyToPost !== 'yes' && (
               <div className="space-y-3 pt-3 border-t border-border">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
@@ -2137,6 +2223,7 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                   </div>
                 </div>
               </div>
+              )}
 
               {/* SECTION 4: ON-SCREEN TEXT, TITLES & DESCRIPTIONS */}
               <div className="space-y-3 pt-3 border-t border-border">
@@ -2144,50 +2231,54 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                   <Type size={14} /> Titles, Descriptions & Content AI
                 </h4>
 
+                {formData.enableOnScreenText === 'yes' && formData.readyToPost !== 'yes' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-medium text-foreground mb-1">On-Screen Text Pool</label>
+                      <textarea
+                        rows={2}
+                        placeholder="One on-screen text overlay per line. Leave empty if you do NOT want any on-screen text."
+                        value={formData.onScreenTextPool}
+                        onChange={(e) => setFormData({ ...formData, onScreenTextPool: e.target.value })}
+                        className="w-full p-2.5 bg-background border border-input rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-ring"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label className="block text-xs font-medium text-foreground mb-1">Use Single On-Screen Text Only</label>
+                        <select
+                          value={formData.singleOnScreenTextOnly}
+                          onChange={(e: any) => setFormData({ ...formData, singleOnScreenTextOnly: e.target.value })}
+                          className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                        >
+                          <option value="no">No (rotate / generate)</option>
+                          <option value="yes">Yes (single static)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-foreground mb-1">On-screen Max Characters</label>
+                        <input
+                          type="number"
+                          min={10}
+                          placeholder="50"
+                          value={formData.onScreenMaxCharacters}
+                          onChange={(e) => setFormData({ ...formData, onScreenMaxCharacters: Number(e.target.value) })}
+                          className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+
                 <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">On-Screen Text Pool</label>
-                  <textarea
-                    rows={2}
-                    placeholder="One on-screen text overlay per line. Leave empty if you do NOT want any on-screen text."
-                    value={formData.onScreenTextPool}
-                    onChange={(e) => setFormData({ ...formData, onScreenTextPool: e.target.value })}
-                    className="w-full p-2.5 bg-background border border-input rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-ring"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-xs font-medium text-foreground mb-1">Use Single On-Screen Text Only</label>
-                    <select
-                      value={formData.singleOnScreenTextOnly}
-                      onChange={(e: any) => setFormData({ ...formData, singleOnScreenTextOnly: e.target.value })}
-                      className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                    >
-                      <option value="no">No (rotate / generate)</option>
-                      <option value="yes">Yes (single static)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-foreground mb-1">FTC Disclosure</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. #ad #sponsored"
-                      value={formData.ftcDisclosure}
-                      onChange={(e) => setFormData({ ...formData, ftcDisclosure: e.target.value })}
-                      className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">On-screen Max Characters</label>
+                  <label className="block text-xs font-medium text-foreground mb-1">FTC Disclosure</label>
                   <input
-                    type="number"
-                    min={10}
-                    placeholder="50"
-                    value={formData.onScreenMaxCharacters}
-                    onChange={(e) => setFormData({ ...formData, onScreenMaxCharacters: Number(e.target.value) })}
+                    type="text"
+                    placeholder="e.g. #ad #sponsored"
+                    value={formData.ftcDisclosure}
+                    onChange={(e) => setFormData({ ...formData, ftcDisclosure: e.target.value })}
                     className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                   />
                 </div>
@@ -2240,6 +2331,7 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
               </div>
 
               {/* SECTION 5: VISUAL OVERLAY & LOGO */}
+              {formData.readyToPost !== 'yes' && (
               <div className="space-y-3 pt-3 border-t border-border">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                   <Image size={14} /> Visual Overlay & Logo
@@ -2320,8 +2412,10 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                   </div>
                 </div>
               </div>
+              )}
 
               {/* SECTION 6: ON-SCREEN TEXT STYLING */}
+              {formData.enableOnScreenText === 'yes' && formData.readyToPost !== 'yes' && (
               <div className="space-y-3 pt-3 border-t border-border">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                   <Type size={14} /> On-Screen Text Styling
@@ -2435,25 +2529,28 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                   </label>
                 </div>
               </div>
+              )}
 
               {/* SECTION 7: SUBTITLES & CAPTIONS */}
+              {(formData.readyToPost === 'yes' ? formData.readyToPostSubtitles === 'yes' : !formData.enableSubtitles.toLowerCase().startsWith('disabled')) && (
               <div className="space-y-3 pt-3 border-t border-border">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                   <Captions size={14} /> Subtitles & Captions Styling
                 </h4>
 
+                {formData.readyToPost !== 'yes' && (
                 <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">Enable Subtitles</label>
+                  <label className="block text-xs font-medium text-foreground mb-1">Subtitle Mode</label>
                   <select
                     value={formData.enableSubtitles}
                     onChange={(e) => setFormData({ ...formData, enableSubtitles: e.target.value })}
                     className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                   >
-                    <option value="Disabled (Fallback to AI Captions)">Disabled (Fallback to AI Captions)</option>
                     <option value="Always Burn Subtitles">Always Burn Subtitles</option>
                     <option value="Only if Available">Only if Available</option>
                   </select>
                 </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-medium text-foreground mb-1">Subtitle Font(s)</label>
@@ -2564,6 +2661,7 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                   </div>
                 </div>
               </div>
+              )}
 
               {/* SECTION 8: ADMIN GUIDE LINKS */}
               <div className="space-y-3 pt-3 border-t border-border">

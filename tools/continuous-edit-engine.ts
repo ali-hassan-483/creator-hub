@@ -280,13 +280,16 @@ export async function maintainCampaignClipPool(
     // Resolve on-screen texts:
     // If singleOnScreenTextOnly === 'yes', strictly use static text from onScreenTextPool (never AI).
     // If 'no' and pool has lines, rotate through pool lines; otherwise use AI-generated on-screen texts.
+    const isOnScreenEnabled = cfg.enableOnScreenText !== 'no'
     const poolLines = String(cfg.onScreenTextPool || '')
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter(Boolean)
     const isSingleStatic = cfg.singleOnScreenTextOnly === 'yes'
     let onScreenList: string[]
-    if (isSingleStatic) {
+    if (!isOnScreenEnabled) {
+      onScreenList = []
+    } else if (isSingleStatic) {
       const staticText = poolLines[0] || ''
       onScreenList = staticText ? Array(batchSize).fill(staticText) : []
     } else if (poolLines.length > 0) {
@@ -373,7 +376,9 @@ export async function maintainCampaignClipPool(
         const finalTitle = (meta?.title || '').trim() || `${cfg.campaignName || 'Video'} - Special Feature`
         const finalDesc = (meta?.description || '').trim() || `Watch ${cfg.campaignName || 'this video'}! Subscribe for more daily content. #shorts #viral`
 
-        const finalOnScreen = isSingleStatic
+        const finalOnScreen = !isOnScreenEnabled
+          ? ''
+          : isSingleStatic
           ? (poolLines[0] || '')
           : (poolLines.length > 0
               ? poolLines[(currentCount) % poolLines.length]
