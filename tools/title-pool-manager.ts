@@ -8,8 +8,11 @@
 
 import * as fs from 'fs'
 import * as path from 'path'
-import { getCampaignDir, getSourcesDir, getClipsDir } from './campaign-processor'
+import { getCampaignDir, getSourcesDir, getClipsDir, getTranscriptsDir, loadTranscript, segmentsToSrt } from './campaign-processor'
 import { generateBatchMetadataFromGuidelines, AiMetadataConfig } from './ai-clipper'
+import { getCampaignPlatforms } from '../lib/platform-config'
+import { getVideoInfo } from './video-editor'
+import { transcribeVideo, generateAssSubtitles, burnSubtitlesIntoVideo, SubtitleConfig } from './subtitle-generator'
 
 export interface PooledTitle {
   id: string
@@ -136,9 +139,76 @@ export function getNextTitleFromPool(campaignId: string, channelIdentifier?: str
   return nextItem
 }
 
+export function buildSubtitleConfigFromCampaign(
+  cfg: Record<string, any>,
+  canvasWidth = 1080,
+  canvasHeight = 1920
+): SubtitleConfig {
+  const resolvedFont = (cfg.useSameFontForBannersAndSubs ? cfg.onScreenFontName : cfg.subtitleFonts) || 'Arial'
+  const resolvedHighlight = (cfg.useSameForSpeakingWordHighlight ? cfg.onScreenStyledWordsColor : cfg.speakingWordHighlight) || 'yellow'
+  return {
+    font: resolvedFont,
+    textColor: cfg.subtitleColors || 'white',
+    outlineColor: cfg.outlineColors || 'black',
+    fontSize: Number(cfg.subtitleWordSize) || 54,
+    placementHeight:
+      cfg.subtitlesPlacementHeightPercent !== undefined && cfg.subtitlesPlacementHeightPercent !== ''
+        ? Number(cfg.subtitlesPlacementHeightPercent)
+        : 78,
+    maxWordsPerScreen: Number(cfg.maxWordsPerScreen) || 4,
+    speakingWordHighlight: resolvedHighlight,
+    textCase: Array.isArray(cfg.subtitleTextCases) ? cfg.subtitleTextCases : ['Normal Text'],
+    canvasWidth,
+    canvasHeight,
+  }
+}
+
+export async function burnSubtitlesOnReadyClip(
+  srcPath: string,
+  destPath: string,
+  campaignId: string,
+  cfg: Record<string, any>
+): Promise<boolean> {
+  const transcriptsDir = getTranscriptsDir(campaignId)
+  fs.mkdirSync(transcriptsDir, { recursive: true })
+
+  const baseName = path.basename(srcPath, path.extname(srcPath))
+  let segments = loadTranscript(srcPath, campaignId)
+
+  if (segments.length === 0) {
+    const workDir = path.join(transcriptsDir, 'tmp', baseName)
+    segments = await transcribeVideo(srcPath, workDir)
+    if (segments.length > 0) {
+      fs.writeFileSync(path.join(transcriptsDir, `${baseName}.json`), JSON.stringify(segments, null, 2), 'utf8')
+      fs.writeFileSync(path.join(transcriptsDir, `${baseName}.srt`), segmentsToSrt(segments), 'utf8')
+    }
+  }
+
+  if (segments.length === 0) {
+    console.warn(`[ReadyToPost:Subtitles:${campaignId}] No speech detected in ${baseName}; copying without subtitles`)
+    fs.copyFileSync(srcPath, destPath)
+    return false
+  }
+
+  const info = await getVideoInfo(srcPath)
+  const subCfg = buildSubtitleConfigFromCampaign(cfg, info.width || 1080, info.height || 1920)
+  const workDir = path.join(transcriptsDir, 'tmp', `sub_${baseName}`)
+  fs.mkdirSync(workDir, { recursive: true })
+  const assPath = path.join(workDir, `${baseName}.ass`)
+  generateAssSubtitles(segments, assPath, subCfg)
+
+  const ok = await burnSubtitlesIntoVideo(srcPath, assPath, destPath)
+  if (!ok) {
+    console.warn(`[ReadyToPost:Subtitles:${campaignId}] FFMPEG subtitle burn failed for ${baseName}; copying original`)
+    fs.copyFileSync(srcPath, destPath)
+    return false
+  }
+  return true
+}
+
 /**
  * Synchronizes a "Ready to Post" campaign:
- * 1. Copies any source videos from sourcesDir directly to clipsDir (no editing/transcoding needed!).
+ * 1. Copies any source videos from sourcesDir directly to clipsDir (or burns subtitles only if readyToPostSubtitles === 'yes').
  * 2. Ensures the pool of 100 AI titles is maintained.
  * 3. Pre-attaches .meta.json to any clips currently missing metadata.
  */
@@ -147,27 +217,60 @@ export async function syncReadyToPostCampaign(
   cfg: Record<string, any>
 ): Promise<{ clipsReady: number; titlesUnused: number }> {
   const sourcesDir = getSourcesDir(campaignId)
-  const clipsDir = getClipsDir(campaignId)
+  const rootClipsDir = getClipsDir(campaignId)
+  const burnSubtitles = cfg.readyToPostSubtitles === 'yes'
+  const platforms = getCampaignPlatforms(cfg)
+  const targetClipDirs = burnSubtitles
+    ? platforms.map((p) => getClipsDir(campaignId, p))
+    : [rootClipsDir]
 
-  if (!fs.existsSync(clipsDir)) {
-    fs.mkdirSync(clipsDir, { recursive: true })
+  for (const dir of targetClipDirs) {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true })
+    }
   }
 
-  // 1. Mirror any videos from sourcesDir to clipsDir
+  const postedDir = path.join(rootClipsDir, 'posted')
+  const postedFiles = new Set(fs.existsSync(postedDir) ? fs.readdirSync(postedDir) : [])
+
+  // 1. Mirror (or burn subtitles onto) any videos from sourcesDir to targetClipDirs
   if (fs.existsSync(sourcesDir)) {
     const sourceVideos = fs
       .readdirSync(sourcesDir)
       .filter((f) => /\.(mp4|mov|mkv|webm)$/i.test(f) && !f.startsWith('.'))
 
     for (const file of sourceVideos) {
+      if (postedFiles.has(file)) continue
       const srcPath = path.join(sourcesDir, file)
-      const destPath = path.join(clipsDir, file)
-      if (!fs.existsSync(destPath)) {
-        try {
-          fs.copyFileSync(srcPath, destPath)
-          console.log(`[ReadyToPost:${campaignId}] Copied ready clip to pool: ${file}`)
-        } catch (e) {
-          console.warn(`[ReadyToPost:${campaignId}] Could not copy ${file}:`, e)
+
+      if (burnSubtitles) {
+        const primaryDest = path.join(targetClipDirs[0], file)
+        if (!fs.existsSync(primaryDest)) {
+          try {
+            console.log(`[ReadyToPost:Subtitles:${campaignId}] Burning subtitles onto ${file}...`)
+            await burnSubtitlesOnReadyClip(srcPath, primaryDest, campaignId, cfg)
+          } catch (e) {
+            console.warn(`[ReadyToPost:Subtitles:${campaignId}] Failed processing ${file}:`, e)
+          }
+        }
+        // Copy burned clip to any additional target platforms
+        for (let i = 1; i < targetClipDirs.length; i++) {
+          const extraDest = path.join(targetClipDirs[i], file)
+          if (!fs.existsSync(extraDest) && fs.existsSync(primaryDest)) {
+            try {
+              fs.copyFileSync(primaryDest, extraDest)
+            } catch {}
+          }
+        }
+      } else {
+        const destPath = path.join(rootClipsDir, file)
+        if (!fs.existsSync(destPath)) {
+          try {
+            fs.copyFileSync(srcPath, destPath)
+            console.log(`[ReadyToPost:${campaignId}] Copied ready clip to pool: ${file}`)
+          } catch (e) {
+            console.warn(`[ReadyToPost:${campaignId}] Could not copy ${file}:`, e)
+          }
         }
       }
     }
@@ -176,39 +279,44 @@ export async function syncReadyToPostCampaign(
   // 2. Ensure 100 titles in pool
   await ensureTitlesPool(campaignId, cfg, POOL_TARGET_SIZE)
 
-  // 3. For any clip in clipsDir that doesn't have .meta.json, attach one from pool
-  const allClips = fs
-    .readdirSync(clipsDir)
-    .filter((f) => /\.(mp4|mov|mkv|webm)$/i.test(f) && !f.startsWith('.'))
+  // 3. For any clip in targetClipDirs that doesn't have .meta.json, attach one from pool
+  let totalClipsReady = 0
+  for (const dir of targetClipDirs) {
+    const allClips = fs
+      .readdirSync(dir)
+      .filter((f) => /\.(mp4|mov|mkv|webm)$/i.test(f) && !f.startsWith('.'))
+    totalClipsReady += allClips.length
 
-  for (const clipFile of allClips) {
-    const metaFile = clipFile.replace(/\.[^.]+$/, '.meta.json')
-    const metaPath = path.join(clipsDir, metaFile)
+    for (const clipFile of allClips) {
+      const metaFile = clipFile.replace(/\.[^.]+$/, '.meta.json')
+      const metaPath = path.join(dir, metaFile)
 
-    if (!fs.existsSync(metaPath)) {
-      const pooled = getNextTitleFromPool(campaignId, 'auto_sync')
-      if (pooled) {
-        fs.writeFileSync(
-          metaPath,
-          JSON.stringify({
-            clipId: clipFile.replace(/\.[^.]+$/, ''),
-            videoPath: path.join(clipsDir, clipFile),
-            title: pooled.title,
-            description: pooled.description,
-            onScreenText: pooled.onScreenText || '',
-            hashtags: pooled.hashtags || ['shorts', 'viral'],
-            createdAt: new Date().toISOString(),
-            readyToPost: true,
-          }, null, 2),
-          'utf8'
-        )
+      if (!fs.existsSync(metaPath)) {
+        const pooled = getNextTitleFromPool(campaignId, 'auto_sync')
+        if (pooled) {
+          fs.writeFileSync(
+            metaPath,
+            JSON.stringify({
+              clipId: clipFile.replace(/\.[^.]+$/, ''),
+              videoPath: path.join(dir, clipFile),
+              title: pooled.title,
+              description: pooled.description,
+              onScreenText: pooled.onScreenText || '',
+              hashtags: pooled.hashtags || ['shorts', 'viral'],
+              createdAt: new Date().toISOString(),
+              readyToPost: true,
+              subtitledOnly: burnSubtitles,
+            }, null, 2),
+            'utf8'
+          )
+        }
       }
     }
   }
 
   const stats = getTitlePoolStats(campaignId)
   return {
-    clipsReady: allClips.length,
+    clipsReady: totalClipsReady,
     titlesUnused: stats.unused,
   }
 }

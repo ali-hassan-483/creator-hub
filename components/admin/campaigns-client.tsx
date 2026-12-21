@@ -52,6 +52,7 @@ const defaultFormState = {
   niche: '',
   status: 'active' as 'draft' | 'active' | 'paused' | 'ended',
   readyToPost: 'no' as 'no' | 'yes',
+  readyToPostSubtitles: 'no' as 'no' | 'yes',
   subcampaignGid: '',
   submissionLink: '',
 
@@ -602,6 +603,7 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
 
       niche: formData.niche.trim(),
       readyToPost: formData.readyToPost,
+      readyToPostSubtitles: formData.readyToPost === 'yes' ? formData.readyToPostSubtitles : 'no',
       subcampaignGid: formData.subcampaignGid.trim(),
       submissionLink: formData.submissionLink.trim(),
       fixYoutubeMentions: formData.fixYoutubeMentions,
@@ -742,6 +744,7 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
       briefText: cfg.briefText || cfg.briefContent || '',
       dailyPostLimit: cfg.dailyPostLimit ?? 45,
       readyToPost: (cfg.readyToPost as 'no' | 'yes') || 'no',
+      readyToPostSubtitles: (cfg.readyToPostSubtitles as 'no' | 'yes') || 'no',
       submissionLink: cfg.submissionLink || '',
       whopChannelName: cfg.whopChannelName || '',
       cpm: cfg.cpm || '',
@@ -1628,6 +1631,25 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                       <option value="yes">Yes (Ready to post)</option>
                     </select>
                   </div>
+
+                  {formData.readyToPost === 'yes' && (
+                    <div>
+                      <label className="block text-xs font-medium text-foreground mb-1">
+                        Pre-Edited Clips: Burn Subtitles?
+                      </label>
+                      <select
+                        value={formData.readyToPostSubtitles}
+                        onChange={(e: any) => setFormData({ ...formData, readyToPostSubtitles: e.target.value })}
+                        className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                      >
+                        <option value="no">No (Upload as-is, no re-encode)</option>
+                        <option value="yes">Yes (Add Subtitles Only — keep original video)</option>
+                      </select>
+                      <p className="text-[10px] text-muted-foreground mt-1">
+                        Video ko bina cut/crop kiye neeche wali Subtitle Settings se subtitles burn karega.
+                      </p>
+                    </div>
+                  )}
 
                   <div>
                     <label className="block text-xs font-medium text-foreground mb-1">Subcampaign GID / Name</label>

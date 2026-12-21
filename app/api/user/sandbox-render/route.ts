@@ -173,6 +173,45 @@ async function executeSandboxRender(jobId: string, campaignId: string) {
       }
     }
 
+    if (cfg.readyToPost === 'yes' && cfg.readyToPostSubtitles === 'yes') {
+      update('rendering', 'Burning subtitles onto pre-edited clip (no cutting/cropping)...')
+      const { burnSubtitlesOnReadyClip } = await import('@/tools/title-pool-manager')
+      const clipId = `sandbox_sub_${Date.now()}`
+      const outPath = path.join(clipsDir, `${clipId}.mp4`)
+      await burnSubtitlesOnReadyClip(sourceVideo, outPath, campaignId, cfg)
+
+      const metaJsonPath = path.join(clipsDir, `${clipId}.meta.json`)
+      fs.writeFileSync(
+        metaJsonPath,
+        JSON.stringify({
+          clipId,
+          videoPath: outPath,
+          title: metadata.title,
+          description: metadata.description,
+          onScreenText: metadata.onScreenText,
+          hashtags: metadata.hashtags,
+          duration: Math.round(videoDuration * 100) / 100,
+          createdAt: new Date().toISOString(),
+          readyToPost: true,
+          subtitledOnly: true,
+        }, null, 2),
+        'utf8'
+      )
+
+      update('completed', '✅ Sandbox pre-edited clip with subtitles rendered!', undefined, {
+        clipId,
+        campaignId,
+        title: metadata.title,
+        description: metadata.description,
+        onScreenText: metadata.onScreenText,
+        hashtags: metadata.hashtags,
+        videoUrl: `/api/user/sandbox-render?clipId=${clipId}&campaignId=${campaignId}`,
+        duration: Math.round(videoDuration * 100) / 100,
+        playbackRanges: [[0, Math.round(videoDuration * 100) / 100]],
+      })
+      return
+    }
+
     // Check for logo
     const assetsDir = getAssetsDir(campaignId)
     let logoPath: string | undefined = undefined

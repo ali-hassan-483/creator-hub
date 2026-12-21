@@ -265,21 +265,25 @@ export async function runCampaignSetup(
     throw new Error('No source videos could be downloaded from the provided Drive/YouTube URL(s). Make sure Google Drive link is public ("Anyone with the link can view").')
   }
 
-  // ── Ready to Post: Skip transcription & editing, place directly into clips pool ──
+  // ── Ready to Post: Skip re-cutting, place directly (or burn subtitles only) into clips pool ──
   if (cfg.readyToPost === 'yes') {
-    log('⚡ Ready to Post campaign detected: Copying videos directly to clips pool (skipping transcription & editing)...')
-    for (const src of sourceVideoPaths) {
-      const dest = path.join(clipsDir, path.basename(src))
-      if (!fs.existsSync(dest)) {
-        try {
-          fs.copyFileSync(src, dest)
-        } catch (e) {
-          console.warn(`[Setup:${campaignId}] Failed to copy ${src} to clips:`, e)
+    if (cfg.readyToPostSubtitles === 'yes') {
+      log('⚡ Ready to Post + Subtitles campaign detected: Burning subtitles onto pre-edited clips...')
+    } else {
+      log('⚡ Ready to Post campaign detected: Copying videos directly to clips pool (skipping transcription & editing)...')
+      for (const src of sourceVideoPaths) {
+        const dest = path.join(clipsDir, path.basename(src))
+        if (!fs.existsSync(dest)) {
+          try {
+            fs.copyFileSync(src, dest)
+          } catch (e) {
+            console.warn(`[Setup:${campaignId}] Failed to copy ${src} to clips:`, e)
+          }
         }
       }
     }
 
-    // Trigger title pool creation
+    // Trigger title pool + ready-to-post sync (including subtitle burn if enabled)
     import('./title-pool-manager').then(({ syncReadyToPostCampaign }) => {
       syncReadyToPostCampaign(campaignId, cfg).catch((e) => console.error('[Setup] Error syncing ready-to-post:', e))
     })
