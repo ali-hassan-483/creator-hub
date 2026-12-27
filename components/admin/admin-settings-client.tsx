@@ -13,6 +13,8 @@ import {
   Zap,
   RefreshCw,
   Key,
+  Mail,
+  FileDown,
 } from 'lucide-react'
 
 export function AdminSettingsClient() {
@@ -37,9 +39,22 @@ export function AdminSettingsClient() {
 
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
+  // Daily Email Report (11 PM PKT) settings
+  const [reportEnabled, setReportEnabled] = useState(false)
+  const [recipientEmail, setRecipientEmail] = useState('')
+  const [smtpHost, setSmtpHost] = useState('smtp.gmail.com')
+  const [smtpPort, setSmtpPort] = useState(587)
+  const [smtpUser, setSmtpUser] = useState('')
+  const [smtpPass, setSmtpPass] = useState('')
+  const [hasSmtpPass, setHasSmtpPass] = useState(false)
+  const [lastSentDatePkt, setLastSentDatePkt] = useState<string | null>(null)
+  const [reportSaving, setReportSaving] = useState(false)
+  const [reportSending, setReportSending] = useState(false)
+
   useEffect(() => {
     fetchConfig()
     fetchAiConfig()
+    fetchDailyReportConfig()
   }, [])
 
   async function fetchConfig() {
@@ -66,6 +81,84 @@ export function AdminSettingsClient() {
         setGeminiCount(data.geminiKeyCount || 0)
       }
     } catch (e) {}
+  }
+
+  async function fetchDailyReportConfig() {
+    try {
+      const res = await fetch('/api/admin/daily-report')
+      if (res.ok) {
+        const data = await res.json()
+        if (data.config) {
+          setReportEnabled(Boolean(data.config.enabled))
+          setRecipientEmail(data.config.recipientEmail || '')
+          setSmtpHost(data.config.smtpHost || 'smtp.gmail.com')
+          setSmtpPort(Number(data.config.smtpPort || 587))
+          setSmtpUser(data.config.smtpUser || '')
+          setHasSmtpPass(Boolean(data.config.hasSmtpPass))
+          setLastSentDatePkt(data.config.lastSentDatePkt || null)
+        }
+      }
+    } catch (e) {}
+  }
+
+  async function handleSaveDailyReport(e: React.FormEvent) {
+    e.preventDefault()
+    setReportSaving(true)
+    setMsg(null)
+    try {
+      const res = await fetch('/api/admin/daily-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'save',
+          enabled: reportEnabled,
+          recipientEmail,
+          smtpHost,
+          smtpPort,
+          smtpUser,
+          smtpPass: smtpPass || undefined,
+          sendHourPkt: 23,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to save report settings')
+      setHasSmtpPass(Boolean(data.config?.hasSmtpPass))
+      setSmtpPass('')
+      setMsg({ type: 'success', text: 'Daily 11 PM PKT PDF report settings saved!' })
+    } catch (err: any) {
+      setMsg({ type: 'error', text: err.message })
+    } finally {
+      setReportSaving(false)
+    }
+  }
+
+  async function handleSendDailyReportNow() {
+    setReportSending(true)
+    setMsg(null)
+    try {
+      const res = await fetch('/api/admin/daily-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'send_now',
+          enabled: reportEnabled,
+          recipientEmail,
+          smtpHost,
+          smtpPort,
+          smtpUser,
+          smtpPass: smtpPass || undefined,
+          sendHourPkt: 23,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to send report email')
+      setMsg({ type: 'success', text: data.message || 'Daily PDF report emailed successfully!' })
+      fetchDailyReportConfig()
+    } catch (err: any) {
+      setMsg({ type: 'error', text: err.message })
+    } finally {
+      setReportSending(false)
+    }
   }
 
   async function handleSaveDiscord(e: React.FormEvent) {
@@ -366,6 +459,134 @@ export function AdminSettingsClient() {
             >
               <Save size={14} />
               <span>{loading ? 'Saving...' : 'Save Settings'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* 3. Daily 11 PM PKT PDF Email Report */}
+      <div className="bg-card border border-border rounded-2xl p-6 shadow-xs space-y-6">
+        <div className="flex items-start justify-between border-b border-border pb-4 gap-3 flex-wrap">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
+              <Mail size={20} />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-foreground">Daily User Activity PDF Report (11:00 PM PKT)</h2>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Har raat 11:00 PM PKT par har user ki channels (total, dead, added, removed), uploads aur campaigns ki PDF email par bhejta hai.
+              </p>
+            </div>
+          </div>
+          {lastSentDatePkt && (
+            <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+              Last sent: {lastSentDatePkt}
+            </span>
+          )}
+        </div>
+
+        <form onSubmit={handleSaveDailyReport} className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1.5">
+                Admin Recipient Email(s) <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                value={recipientEmail}
+                onChange={(e) => setRecipientEmail(e.target.value)}
+                placeholder="admin@gmail.com (comma-separated for multiple)"
+                className="w-full px-3.5 py-2.5 bg-background border border-input rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+
+            <div className="flex items-center gap-3 pt-6">
+              <input
+                type="checkbox"
+                id="reportEnabled"
+                checked={reportEnabled}
+                onChange={(e) => setReportEnabled(e.target.checked)}
+                className="rounded border-input text-primary focus:ring-ring w-4 h-4"
+              />
+              <label htmlFor="reportEnabled" className="text-xs font-semibold text-foreground cursor-pointer">
+                Enable Automatic Daily 11:00 PM PKT Email Report
+              </label>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1.5">SMTP Host</label>
+              <input
+                type="text"
+                value={smtpHost}
+                onChange={(e) => setSmtpHost(e.target.value)}
+                placeholder="smtp.gmail.com"
+                className="w-full px-3 py-2 bg-background border border-input rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1.5">SMTP Port</label>
+              <input
+                type="number"
+                value={smtpPort}
+                onChange={(e) => setSmtpPort(Number(e.target.value))}
+                placeholder="587"
+                className="w-full px-3 py-2 bg-background border border-input rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1.5">Sender Email (SMTP User)</label>
+              <input
+                type="email"
+                value={smtpUser}
+                onChange={(e) => setSmtpUser(e.target.value)}
+                placeholder="yourgmail@gmail.com"
+                className="w-full px-3 py-2 bg-background border border-input rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1.5">
+                App Password {hasSmtpPass && <span className="text-emerald-600 font-normal">(Saved)</span>}
+              </label>
+              <input
+                type="password"
+                value={smtpPass}
+                onChange={(e) => setSmtpPass(e.target.value)}
+                placeholder={hasSmtpPass ? '•••••••••••• (leave blank to keep)' : 'Gmail 16-char App Password'}
+                className="w-full px-3 py-2 bg-background border border-input rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-4 border-t border-border">
+            <a
+              href="/api/admin/daily-report?format=pdf"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-border text-xs font-semibold hover:bg-muted transition-colors"
+            >
+              <FileDown size={14} />
+              <span>Download Today&apos;s PDF</span>
+            </a>
+
+            <button
+              type="button"
+              onClick={handleSendDailyReportNow}
+              disabled={reportSending || !recipientEmail || !smtpUser}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs font-semibold hover:bg-emerald-500/20 transition-colors disabled:opacity-50"
+            >
+              <Send size={14} />
+              <span>{reportSending ? 'Sending PDF...' : 'Send Report Now'}</span>
+            </button>
+
+            <button
+              type="submit"
+              disabled={reportSaving}
+              className="inline-flex items-center gap-1.5 px-5 py-2 bg-primary text-primary-foreground rounded-xl text-xs font-semibold hover:bg-primary/90 transition-colors shadow-sm disabled:opacity-50"
+            >
+              <Save size={14} />
+              <span>{reportSaving ? 'Saving...' : 'Save Report Settings'}</span>
             </button>
           </div>
         </form>

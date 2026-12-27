@@ -6,6 +6,7 @@
 import { Worker, Queue } from 'bullmq'
 import { redis } from '../lib/redis'
 import { prisma } from '../lib/db'
+import { getDailyReportConfig, sendDailyReportEmail } from '../lib/daily-report'
 
 console.log('⏰ [Scheduler Worker] Started — monitoring scheduled automation cycles.')
 
@@ -160,6 +161,27 @@ async function checkAndTriggerSchedules() {
           console.log(`⏰ [Scheduler Worker] ✅ Automation ${newAutomation.id} queued successfully for ${schedule.channels.length} channel(s)!`)
         }
       }
+    }
+
+    // 5. Daily 11:00 PM PKT (23:00) PDF Email Report
+    try {
+      const reportCfg = getDailyReportConfig()
+      const targetHour = reportCfg.sendHourPkt ?? 23
+      if (
+        reportCfg.enabled &&
+        reportCfg.recipientEmail &&
+        reportCfg.smtpUser &&
+        reportCfg.smtpPassEnc &&
+        curHour === targetHour &&
+        curMinute <= 10 &&
+        reportCfg.lastSentDatePkt !== currentPktDate
+      ) {
+        console.log(`📧 [Scheduler Worker] Sending Daily 11 PM PKT PDF Report to ${reportCfg.recipientEmail}...`)
+        await sendDailyReportEmail(reportCfg)
+        console.log(`📧 [Scheduler Worker] ✅ Daily PDF Report sent for ${currentPktDate}!`)
+      }
+    } catch (reportErr: any) {
+      console.error('📧 [Scheduler Worker] Daily PDF Report failed:', reportErr?.message || reportErr)
     }
   } catch (err: any) {
     console.error('⏰ [Scheduler Worker] Error checking schedules:', err.message)
