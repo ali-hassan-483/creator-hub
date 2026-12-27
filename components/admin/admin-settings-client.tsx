@@ -42,7 +42,11 @@ export function AdminSettingsClient() {
 
   // Daily Email Report (11 PM PKT) settings
   const [reportEnabled, setReportEnabled] = useState(false)
+  const [reportProvider, setReportProvider] = useState<'brevo' | 'resend' | 'smtp'>('brevo')
   const [recipientEmail, setRecipientEmail] = useState('')
+  const [reportSenderEmail, setReportSenderEmail] = useState('')
+  const [reportApiKey, setReportApiKey] = useState('')
+  const [hasReportApiKey, setHasReportApiKey] = useState(false)
   const [smtpHost, setSmtpHost] = useState('smtp.gmail.com')
   const [smtpPort, setSmtpPort] = useState(587)
   const [smtpUser, setSmtpUser] = useState('')
@@ -102,7 +106,11 @@ export function AdminSettingsClient() {
         const data = await res.json()
         if (data.config) {
           setReportEnabled(Boolean(data.config.enabled))
+          const prov = data.config.provider
+          setReportProvider(prov === 'resend' || prov === 'smtp' ? prov : 'brevo')
           setRecipientEmail(data.config.recipientEmail || '')
+          setReportSenderEmail(data.config.senderEmail || '')
+          setHasReportApiKey(Boolean(data.config.hasApiKey))
           setSmtpHost(data.config.smtpHost || 'smtp.gmail.com')
           setSmtpPort(Number(data.config.smtpPort || 587))
           setSmtpUser(data.config.smtpUser || '')
@@ -133,7 +141,10 @@ export function AdminSettingsClient() {
         body: JSON.stringify({
           action: 'save',
           enabled: reportEnabled,
+          provider: reportProvider,
           recipientEmail,
+          senderEmail: reportSenderEmail,
+          apiKey: reportApiKey || undefined,
           smtpHost,
           smtpPort,
           smtpUser,
@@ -143,6 +154,8 @@ export function AdminSettingsClient() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to save report settings')
+      setHasReportApiKey(Boolean(data.config?.hasApiKey))
+      setReportApiKey('')
       setHasSmtpPass(Boolean(data.config?.hasSmtpPass))
       setSmtpPass('')
       setMsg({ type: 'success', text: 'Daily 11 PM PKT PDF report settings saved!' })
@@ -163,7 +176,10 @@ export function AdminSettingsClient() {
         body: JSON.stringify({
           action: 'send_now',
           enabled: reportEnabled,
+          provider: reportProvider,
           recipientEmail,
+          senderEmail: reportSenderEmail,
+          apiKey: reportApiKey || undefined,
           smtpHost,
           smtpPort,
           smtpUser,
@@ -204,7 +220,10 @@ export function AdminSettingsClient() {
           days: rangeDays,
           userId: rangeUserId,
           enabled: reportEnabled,
+          provider: reportProvider,
           recipientEmail,
+          senderEmail: reportSenderEmail,
+          apiKey: reportApiKey || undefined,
           smtpHost,
           smtpPort,
           smtpUser,
@@ -551,7 +570,25 @@ export function AdminSettingsClient() {
         </div>
 
         <form onSubmit={handleSaveDailyReport} className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1.5">
+                Delivery Method (HTTPS / SMTP)
+              </label>
+              <select
+                value={reportProvider}
+                onChange={(e) => setReportProvider(e.target.value as 'brevo' | 'resend' | 'smtp')}
+                className="w-full px-3.5 py-2.5 bg-background border border-input rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              >
+                <option value="brevo">Brevo HTTP API (Recommended — Port 443)</option>
+                <option value="resend">Resend HTTP API (Port 443)</option>
+                <option value="smtp">SMTP (Port 587/465)</option>
+              </select>
+              <p className="text-[11px] text-muted-foreground mt-1">
+                Contabo/VPS par SMTP ports blocked hon to Brevo ya Resend (HTTPS) use karein.
+              </p>
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-foreground mb-1.5">
                 Admin Recipient Email(s) <span className="text-red-500">*</span>
@@ -579,50 +616,89 @@ export function AdminSettingsClient() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5">
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1.5">SMTP Host</label>
-              <input
-                type="text"
-                value={smtpHost}
-                onChange={(e) => setSmtpHost(e.target.value)}
-                placeholder="smtp.gmail.com"
-                className="w-full px-3 py-2 bg-background border border-input rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
-              />
+          {reportProvider === 'smtp' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">SMTP Host</label>
+                <input
+                  type="text"
+                  value={smtpHost}
+                  onChange={(e) => setSmtpHost(e.target.value)}
+                  placeholder="smtp.gmail.com"
+                  className="w-full px-3 py-2 bg-background border border-input rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">SMTP Port</label>
+                <input
+                  type="number"
+                  value={smtpPort}
+                  onChange={(e) => setSmtpPort(Number(e.target.value))}
+                  placeholder="587"
+                  className="w-full px-3 py-2 bg-background border border-input rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">Sender Email (SMTP User)</label>
+                <input
+                  type="email"
+                  value={smtpUser}
+                  onChange={(e) => setSmtpUser(e.target.value)}
+                  placeholder="yourgmail@gmail.com"
+                  className="w-full px-3 py-2 bg-background border border-input rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">
+                  App Password {hasSmtpPass && <span className="text-emerald-600 font-normal">(Saved)</span>}
+                </label>
+                <input
+                  type="password"
+                  value={smtpPass}
+                  onChange={(e) => setSmtpPass(e.target.value)}
+                  placeholder={hasSmtpPass ? '•••••••••••• (leave blank to keep)' : 'Gmail 16-char App Password'}
+                  className="w-full px-3 py-2 bg-background border border-input rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1.5">SMTP Port</label>
-              <input
-                type="number"
-                value={smtpPort}
-                onChange={(e) => setSmtpPort(Number(e.target.value))}
-                placeholder="587"
-                className="w-full px-3 py-2 bg-background border border-input rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
-              />
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">
+                  {reportProvider === 'brevo' ? 'Brevo API Key' : 'Resend API Key'}{' '}
+                  {hasReportApiKey && <span className="text-emerald-600 font-normal">(Saved)</span>}
+                </label>
+                <input
+                  type="password"
+                  value={reportApiKey}
+                  onChange={(e) => setReportApiKey(e.target.value)}
+                  placeholder={
+                    hasReportApiKey
+                      ? '•••••••••••• (leave blank to keep)'
+                      : reportProvider === 'brevo'
+                      ? 'xkeysib-...'
+                      : 're_...'
+                  }
+                  className="w-full px-3.5 py-2.5 bg-background border border-input rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">
+                  Verified Sender Email{' '}
+                  <span className="text-muted-foreground font-normal">
+                    ({reportProvider === 'brevo' ? 'Brevo verified sender / Gmail' : 'optional, defaults to onboarding@resend.dev'})
+                  </span>
+                </label>
+                <input
+                  type="email"
+                  value={reportSenderEmail}
+                  onChange={(e) => setReportSenderEmail(e.target.value)}
+                  placeholder={reportProvider === 'brevo' ? 'yourgmail@gmail.com' : 'reports@yourdomain.com'}
+                  className="w-full px-3.5 py-2.5 bg-background border border-input rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1.5">Sender Email (SMTP User)</label>
-              <input
-                type="email"
-                value={smtpUser}
-                onChange={(e) => setSmtpUser(e.target.value)}
-                placeholder="yourgmail@gmail.com"
-                className="w-full px-3 py-2 bg-background border border-input rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-ring"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1.5">
-                App Password {hasSmtpPass && <span className="text-emerald-600 font-normal">(Saved)</span>}
-              </label>
-              <input
-                type="password"
-                value={smtpPass}
-                onChange={(e) => setSmtpPass(e.target.value)}
-                placeholder={hasSmtpPass ? '•••••••••••• (leave blank to keep)' : 'Gmail 16-char App Password'}
-                className="w-full px-3 py-2 bg-background border border-input rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
-              />
-            </div>
-          </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-end gap-2.5 pt-4 border-t border-border">
             <a
@@ -638,7 +714,11 @@ export function AdminSettingsClient() {
             <button
               type="button"
               onClick={handleSendDailyReportNow}
-              disabled={reportSending || !recipientEmail || !smtpUser}
+              disabled={
+                reportSending ||
+                !recipientEmail ||
+                (reportProvider === 'smtp' ? !smtpUser : !reportApiKey && !hasReportApiKey)
+              }
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs font-semibold hover:bg-emerald-500/20 transition-colors disabled:opacity-50"
             >
               <Send size={14} />
@@ -756,9 +836,18 @@ export function AdminSettingsClient() {
           <button
             type="button"
             onClick={handleSendRangeReportEmail}
-            disabled={rangeSending || !rangeStartDate || !recipientEmail || !smtpUser}
+            disabled={
+              rangeSending ||
+              !rangeStartDate ||
+              !recipientEmail ||
+              (reportProvider === 'smtp' ? !smtpUser : !reportApiKey && !hasReportApiKey)
+            }
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs font-semibold hover:bg-emerald-500/20 transition-colors disabled:opacity-50"
-            title={!recipientEmail || !smtpUser ? 'Configure SMTP above to email report' : 'Email this range PDF'}
+            title={
+              !recipientEmail || (reportProvider === 'smtp' ? !smtpUser : !reportApiKey && !hasReportApiKey)
+                ? 'Configure email delivery above to email report'
+                : 'Email this range PDF'
+            }
           >
             <Send size={14} />
             <span>{rangeSending ? 'Emailing PDF...' : 'Email Range PDF'}</span>

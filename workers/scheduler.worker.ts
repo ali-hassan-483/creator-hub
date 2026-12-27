@@ -167,11 +167,14 @@ async function checkAndTriggerSchedules() {
     try {
       const reportCfg = getDailyReportConfig()
       const targetHour = reportCfg.sendHourPkt ?? 23
+      const hasAuth =
+        reportCfg.provider === 'smtp'
+          ? Boolean(reportCfg.smtpUser && reportCfg.smtpPassEnc)
+          : Boolean(reportCfg.apiKeyEnc)
       if (
         reportCfg.enabled &&
         reportCfg.recipientEmail &&
-        reportCfg.smtpUser &&
-        reportCfg.smtpPassEnc &&
+        hasAuth &&
         curHour === targetHour &&
         curMinute <= 10 &&
         reportCfg.lastSentDatePkt !== currentPktDate

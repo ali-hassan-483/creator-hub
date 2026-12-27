@@ -41,7 +41,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       config: {
         enabled: cfg.enabled,
+        provider: cfg.provider || 'brevo',
         recipientEmail: cfg.recipientEmail,
+        senderEmail: cfg.senderEmail || '',
+        hasApiKey: Boolean(cfg.apiKeyEnc),
         smtpHost: cfg.smtpHost,
         smtpPort: cfg.smtpPort,
         smtpUser: cfg.smtpUser,
@@ -64,10 +67,13 @@ export async function POST(req: NextRequest) {
 
     if (action === 'send_now' || action === 'send_range') {
       // Save any provided fields first if included
-      if (body.recipientEmail || body.smtpUser || body.smtpPass) {
+      if (body.recipientEmail || body.smtpUser || body.smtpPass || body.apiKey || body.provider) {
         saveDailyReportConfig({
           enabled: body.enabled,
+          provider: body.provider,
           recipientEmail: body.recipientEmail,
+          senderEmail: body.senderEmail,
+          apiKey: body.apiKey,
           smtpHost: body.smtpHost,
           smtpPort: body.smtpPort,
           smtpUser: body.smtpUser,
@@ -93,7 +99,10 @@ export async function POST(req: NextRequest) {
 
     const saved = saveDailyReportConfig({
       enabled: body.enabled,
+      provider: body.provider,
       recipientEmail: body.recipientEmail,
+      senderEmail: body.senderEmail,
+      apiKey: body.apiKey,
       smtpHost: body.smtpHost,
       smtpPort: body.smtpPort,
       smtpUser: body.smtpUser,
@@ -106,7 +115,10 @@ export async function POST(req: NextRequest) {
       message: 'Daily email report settings saved.',
       config: {
         enabled: saved.enabled,
+        provider: saved.provider,
         recipientEmail: saved.recipientEmail,
+        senderEmail: saved.senderEmail,
+        hasApiKey: Boolean(saved.apiKeyEnc),
         smtpHost: saved.smtpHost,
         smtpPort: saved.smtpPort,
         smtpUser: saved.smtpUser,

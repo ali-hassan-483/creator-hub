@@ -10,7 +10,10 @@ const execAsync = promisify(exec)
 
 export interface DailyReportConfig {
   enabled: boolean
+  provider: 'brevo' | 'resend' | 'smtp'
   recipientEmail: string
+  apiKeyEnc: string | null
+  senderEmail: string
   smtpHost: string
   smtpPort: number
   smtpUser: string
@@ -85,7 +88,10 @@ export function getDailyReportConfig(): DailyReportConfig {
   const filePath = getConfigPath()
   const defaults: DailyReportConfig = {
     enabled: false,
+    provider: 'brevo',
     recipientEmail: process.env.DAILY_REPORT_EMAIL || '',
+    apiKeyEnc: null,
+    senderEmail: process.env.SMTP_USER || '',
     smtpHost: process.env.SMTP_HOST || 'smtp.gmail.com',
     smtpPort: Number(process.env.SMTP_PORT || 587),
     smtpUser: process.env.SMTP_USER || '',
@@ -99,6 +105,7 @@ export function getDailyReportConfig(): DailyReportConfig {
     return {
       ...defaults,
       ...raw,
+      provider: raw.provider || (raw.smtpPassEnc ? 'smtp' : 'brevo'),
       smtpPort: Number(raw.smtpPort || defaults.smtpPort || 587),
       sendHourPkt: raw.sendHourPkt !== undefined ? Number(raw.sendHourPkt) : 23,
     }
@@ -107,11 +114,19 @@ export function getDailyReportConfig(): DailyReportConfig {
   }
 }
 
-export function saveDailyReportConfig(partial: Partial<DailyReportConfig> & { smtpPass?: string }) {
+export function saveDailyReportConfig(partial: Partial<DailyReportConfig> & { smtpPass?: string; apiKey?: string }) {
   const current = getDailyReportConfig()
   const next: DailyReportConfig = {
     enabled: partial.enabled !== undefined ? Boolean(partial.enabled) : current.enabled,
+    provider: partial.provider || current.provider || 'brevo',
     recipientEmail: partial.recipientEmail !== undefined ? partial.recipientEmail.trim() : current.recipientEmail,
+    apiKeyEnc:
+      partial.apiKey && partial.apiKey.trim() && !partial.apiKey.includes('••••')
+        ? encryptIfPresent(partial.apiKey.trim())
+        : partial.apiKeyEnc !== undefined
+          ? partial.apiKeyEnc
+          : current.apiKeyEnc,
+    senderEmail: partial.senderEmail !== undefined ? partial.senderEmail.trim() : current.senderEmail,
     smtpHost: partial.smtpHost !== undefined ? partial.smtpHost.trim() : current.smtpHost,
     smtpPort: partial.smtpPort !== undefined ? Number(partial.smtpPort) || 587 : current.smtpPort,
     smtpUser: partial.smtpUser !== undefined ? partial.smtpUser.trim() : current.smtpUser,
@@ -417,54 +432,110 @@ export async function sendDailyReportEmail(
   rangeOptions?: ReportRangeOptions
 ): Promise<{ sent: boolean; pdfPath: string; reportData: DailyReportPayload }> {
   const cfg = config || getDailyReportConfig()
+  const provider = cfg.provider || 'brevo'
+  const apiKey = decryptIfPresent(cfg.apiKeyEnc) || ''
   const smtpPass = decryptIfPresent(cfg.smtpPassEnc) || ''
 
-  if (!cfg.recipientEmail || !cfg.smtpUser || !smtpPass) {
-    throw new Error('Recipient email, SMTP username, and SMTP password/App Password are required.')
+  if (!cfg.recipientEmail) {
+    throw new Error('Recipient email is required.')
+  }
+  if (provider === 'smtp' && (!cfg.smtpUser || !smtpPass)) {
+    throw new Error('SMTP username and SMTP password/App Password are required.')
+  }
+  if ((provider === 'brevo' || provider === 'resend') && !apiKey) {
+    throw new Error(`${provider === 'brevo' ? 'Brevo' : 'Resend'} API Key is required.`)
   }
 
   const reportData = await buildReportData(rangeOptions)
   const pdfPath = await generateDailyReportPdf(reportData)
   const isCustom = Boolean(rangeOptions?.startDate)
+  const subject = `Creator Hub ${isCustom ? 'Activity' : 'Daily'} Report (${reportData.dateLabel})`
 
   const summaryLines = [
     `${reportData.reportTitle || 'Creator Hub Activity Report'} — ${reportData.dateLabel} (${reportData.generatedAtPkt})`,
     '',
     `Total Users: ${reportData.totals.users}`,
     `Total Channels: ${reportData.totals.totalChannels} (Dead: ${reportData.totals.deadChannels})`,
-    `Added: +${reportData.totals.addedToday}`,
-    `Removed: -${reportData.totals.removedToday}`,
-    `Channels Uploaded: ${reportData.totals.uploadedChannelsToday} (${reportData.totals.totalUploadsToday} total uploads)`,
+    `Added: +${reportData.totals.addedToday} | Removed: -${reportData.totals.removedToday}`,
+    `Channels Uploaded: ${reportData.totals.uploadedChannelsToday} (${reportData.totals.totalUploadsToday} total uploads) | Avg %: ${reportData.totals.averagePct}%`,
+    `Total Earnings: $${reportData.totals.totalEarnings.toFixed(2)}`,
     '',
     'Per-user breakdown is attached as a PDF.',
   ]
+  const bodyText = summaryLines.join('\n')
+  const recipients = cfg.recipientEmail.split(',').map((r) => r.trim()).filter(Boolean)
+  const pdfBase64 = fs.readFileSync(pdfPath).toString('base64')
+  const pdfFilename = path.basename(pdfPath)
 
-  const reportsDir = path.join(STORAGE_DIR, 'reports')
-  const emailJsonPath = path.join(reportsDir, `email_payload_${Date.now()}.json`)
-  fs.writeFileSync(
-    emailJsonPath,
-    JSON.stringify({
-      smtpHost: cfg.smtpHost || 'smtp.gmail.com',
-      smtpPort: cfg.smtpPort || 587,
-      smtpUser: cfg.smtpUser,
-      smtpPass,
-      recipientEmail: cfg.recipientEmail,
-      subject: `Creator Hub ${isCustom ? 'Activity' : 'Daily'} Report (${reportData.dateLabel})`,
-      body: summaryLines.join('\n'),
-      pdfPath,
-    }),
-    'utf8'
-  )
+  if (provider === 'brevo') {
+    const sender = cfg.senderEmail || cfg.smtpUser || recipients[0]
+    const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': apiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: { name: 'Creator Hub Reports', email: sender },
+        to: recipients.map((email) => ({ email })),
+        subject,
+        textContent: bodyText,
+        attachment: [{ content: pdfBase64, name: pdfFilename }],
+      }),
+    })
+    if (!resp.ok) {
+      const errText = await resp.text()
+      throw new Error(`Brevo API error (${resp.status}): ${errText.slice(0, 300)}`)
+    }
+  } else if (provider === 'resend') {
+    const sender = cfg.senderEmail || 'Creator Hub <onboarding@resend.dev>'
+    const resp = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: sender,
+        to: recipients,
+        subject,
+        text: bodyText,
+        attachments: [{ filename: pdfFilename, content: pdfBase64 }],
+      }),
+    })
+    if (!resp.ok) {
+      const errText = await resp.text()
+      throw new Error(`Resend API error (${resp.status}): ${errText.slice(0, 300)}`)
+    }
+  } else {
+    const reportsDir = path.join(STORAGE_DIR, 'reports')
+    const emailJsonPath = path.join(reportsDir, `email_payload_${Date.now()}.json`)
+    fs.writeFileSync(
+      emailJsonPath,
+      JSON.stringify({
+        smtpHost: cfg.smtpHost || 'smtp.gmail.com',
+        smtpPort: cfg.smtpPort || 587,
+        smtpUser: cfg.smtpUser,
+        smtpPass,
+        recipientEmail: cfg.recipientEmail,
+        subject,
+        body: bodyText,
+        pdfPath,
+      }),
+      'utf8'
+    )
 
-  try {
-    const pyBin = process.env.PYTHON_PATH || 'python3'
-    const scriptPath = path.join(process.cwd(), 'tools', 'send_smtp_email.py')
-    await execAsync(`"${pyBin}" "${scriptPath}" "${emailJsonPath}"`, { timeout: 60000 })
-  } catch (execErr: any) {
-    const detail = (execErr?.stderr || execErr?.message || 'SMTP send failed').trim()
-    throw new Error(`Email send failed: ${detail.slice(-300)}`)
-  } finally {
-    try { fs.unlinkSync(emailJsonPath) } catch {}
+    try {
+      const pyBin = process.env.PYTHON_PATH || 'python3'
+      const scriptPath = path.join(process.cwd(), 'tools', 'send_smtp_email.py')
+      await execAsync(`"${pyBin}" "${scriptPath}" "${emailJsonPath}"`, { timeout: 60000 })
+    } catch (execErr: any) {
+      const detail = (execErr?.stderr || execErr?.message || 'SMTP send failed').trim()
+      throw new Error(`Email send failed: ${detail.slice(-300)}`)
+    } finally {
+      try { fs.unlinkSync(emailJsonPath) } catch {}
+    }
   }
 
   if (!isCustom) {
