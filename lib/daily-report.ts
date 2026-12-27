@@ -19,6 +19,17 @@ export interface DailyReportConfig {
   lastSentDatePkt?: string | null
 }
 
+export interface DailyBreakdownRow {
+  date: string
+  totalChannels: number
+  added: number
+  removed: number
+  uploadedChannels: number
+  uploadedVideos: number
+  uploadPct: number
+  earning: number
+}
+
 export interface UserDailyReportRow {
   userId: string
   name: string
@@ -29,12 +40,17 @@ export interface UserDailyReportRow {
   removedToday: number
   uploadedChannelsToday: number
   totalUploadsToday: number
+  uploadPct: number
+  earning: number
+  averagePct: number
   campaigns: Array<{ name: string; count: number }>
+  dailyBreakdown?: DailyBreakdownRow[]
 }
 
 export interface DailyReportPayload {
   reportTitle?: string
   isRange?: boolean
+  days?: number
   dateLabel: string
   generatedAtPkt: string
   totals: {
@@ -45,6 +61,8 @@ export interface DailyReportPayload {
     removedToday: number
     uploadedChannelsToday: number
     totalUploadsToday: number
+    averagePct: number
+    totalEarnings: number
   }
   users: UserDailyReportRow[]
 }
@@ -162,11 +180,13 @@ export async function buildReportData(options?: ReportRangeOptions): Promise<Dai
   const rows: UserDailyReportRow[] = []
 
   for (const user of users) {
-    const [activeChannels, addedInRange, removedInRange, rangeAutomations] = await Promise.all([
+    const [allUserChannels, rangeAutomations, rangeEarnings] = await Promise.all([
       prisma.channel.findMany({
-        where: { userId: user.id, removedAt: null },
+        where: { userId: user.id },
         select: {
           id: true,
+          addedAt: true,
+          removedAt: true,
           extraData: true,
           videoAnalytics: {
             orderBy: { publishedAt: 'desc' },
@@ -174,12 +194,6 @@ export async function buildReportData(options?: ReportRangeOptions): Promise<Dai
             select: { viewCount: true },
           },
         },
-      }),
-      prisma.channel.count({
-        where: { userId: user.id, addedAt: { gte: rangeStart, lt: rangeEnd } },
-      }),
-      prisma.channel.count({
-        where: { userId: user.id, removedAt: { gte: rangeStart, lt: rangeEnd } },
       }),
       prisma.automation.findMany({
         where: {
@@ -194,8 +208,23 @@ export async function buildReportData(options?: ReportRangeOptions): Promise<Dai
           campaign: { select: { name: true } },
         },
       }),
+      prisma.earning.findMany({
+        where: {
+          userId: user.id,
+          OR: [
+            { earnedAt: { gte: rangeStart, lt: rangeEnd } },
+            { earnedAt: null, createdAt: { gte: rangeStart, lt: rangeEnd } },
+          ],
+        },
+        select: {
+          amount: true,
+          earnedAt: true,
+          createdAt: true,
+        },
+      }),
     ])
 
+    const activeChannels = allUserChannels.filter((c) => !c.removedAt)
     let deadChannels = 0
     for (const ch of activeChannels) {
       const extra = (ch.extraData as Record<string, any>) || {}
@@ -208,8 +237,10 @@ export async function buildReportData(options?: ReportRangeOptions): Promise<Dai
       if (isDead) deadChannels++
     }
 
+    // Group uploads by PKT day string & overall campaign counts
     const uploadedChannelIds = new Set<string>()
     const campaignCounts = new Map<string, number>()
+    const dayUploadsMap = new Map<string, { channels: Set<string>; count: number }>()
     let totalUploadsInRange = 0
 
     for (const auto of rangeAutomations) {
@@ -225,8 +256,90 @@ export async function buildReportData(options?: ReportRangeOptions): Promise<Dai
         if (u.channelId) uploadedChannelIds.add(String(u.channelId))
         const campName = String(u.campaign || fallbackCampaign).trim() || fallbackCampaign
         campaignCounts.set(campName, (campaignCounts.get(campName) || 0) + 1)
+
+        const dayKey = u.uploadedAt ? getPktDateString(new Date(u.uploadedAt)) : startStr
+        if (!dayUploadsMap.has(dayKey)) {
+          dayUploadsMap.set(dayKey, { channels: new Set<string>(), count: 0 })
+        }
+        const entry = dayUploadsMap.get(dayKey)!
+        entry.count++
+        if (u.channelId) entry.channels.add(String(u.channelId))
       }
     }
+
+    // Group earnings by PKT day string
+    const dayEarningsMap = new Map<string, number>()
+    let totalEarning = 0
+    for (const e of rangeEarnings) {
+      const amt = Number(e.amount || 0)
+      totalEarning += amt
+      const dt = e.earnedAt || e.createdAt
+      const dayKey = getPktDateString(new Date(dt))
+      dayEarningsMap.set(dayKey, (dayEarningsMap.get(dayKey) || 0) + amt)
+    }
+
+    let addedInRange = 0
+    let removedInRange = 0
+    const dailyBreakdown: DailyBreakdownRow[] = []
+
+    for (let d = 0; d < days; d++) {
+      const dStartMs = rangeStart.getTime() + d * 24 * 60 * 60 * 1000
+      const dEndMs = dStartMs + 24 * 60 * 60 * 1000
+      const dayKey = getPktDateString(new Date(dStartMs))
+
+      let dayTotalCh = 0
+      let dayAdded = 0
+      let dayRemoved = 0
+
+      for (const ch of allUserChannels) {
+        const addedMs = new Date(ch.addedAt).getTime()
+        const removedMs = ch.removedAt ? new Date(ch.removedAt).getTime() : null
+
+        if (addedMs < dEndMs && (removedMs === null || removedMs >= dEndMs)) {
+          dayTotalCh++
+        }
+        if (addedMs >= dStartMs && addedMs < dEndMs) {
+          dayAdded++
+        }
+        if (removedMs !== null && removedMs >= dStartMs && removedMs < dEndMs) {
+          dayRemoved++
+        }
+      }
+
+      addedInRange += dayAdded
+      removedInRange += dayRemoved
+
+      const upEntry = dayUploadsMap.get(dayKey)
+      const dayUpCh = upEntry ? upEntry.channels.size : 0
+      const dayUpVid = upEntry ? upEntry.count : 0
+      const dayPct = dayTotalCh > 0 ? Math.min(100, (dayUpCh / dayTotalCh) * 100) : 0
+      const dayEarn = dayEarningsMap.get(dayKey) || 0
+
+      dailyBreakdown.push({
+        date: dayKey,
+        totalChannels: dayTotalCh,
+        added: dayAdded,
+        removed: dayRemoved,
+        uploadedChannels: dayUpCh,
+        uploadedVideos: dayUpVid,
+        uploadPct: Number(dayPct.toFixed(1)),
+        earning: Number(dayEarn.toFixed(2)),
+      })
+    }
+
+    const avgPct =
+      dailyBreakdown.length > 0
+        ? Number(
+            (
+              dailyBreakdown.reduce((s, row) => s + row.uploadPct, 0) / dailyBreakdown.length
+            ).toFixed(1)
+          )
+        : 0
+
+    const currentPct =
+      activeChannels.length > 0
+        ? Number(Math.min(100, (uploadedChannelIds.size / activeChannels.length) * 100).toFixed(1))
+        : 0
 
     rows.push({
       userId: user.id,
@@ -238,18 +351,33 @@ export async function buildReportData(options?: ReportRangeOptions): Promise<Dai
       removedToday: removedInRange,
       uploadedChannelsToday: uploadedChannelIds.size,
       totalUploadsToday: totalUploadsInRange,
+      uploadPct: hasCustomRange ? avgPct : currentPct,
+      earning: Number(totalEarning.toFixed(2)),
+      averagePct: avgPct,
       campaigns: Array.from(campaignCounts.entries()).map(([name, count]) => ({ name, count })),
+      ...(hasCustomRange ? { dailyBreakdown } : {}),
     })
   }
 
+  const totalChannelsAll = rows.reduce((s, r) => s + r.totalChannels, 0)
+  const totalUploadedChAll = rows.reduce((s, r) => s + r.uploadedChannelsToday, 0)
+  const avgPctAll =
+    rows.length > 0
+      ? Number((rows.reduce((s, r) => s + r.averagePct, 0) / rows.length).toFixed(1))
+      : 0
+
   const totals = {
     users: rows.length,
-    totalChannels: rows.reduce((s, r) => s + r.totalChannels, 0),
+    totalChannels: totalChannelsAll,
     deadChannels: rows.reduce((s, r) => s + r.deadChannels, 0),
     addedToday: rows.reduce((s, r) => s + r.addedToday, 0),
     removedToday: rows.reduce((s, r) => s + r.removedToday, 0),
-    uploadedChannelsToday: rows.reduce((s, r) => s + r.uploadedChannelsToday, 0),
+    uploadedChannelsToday: totalUploadedChAll,
     totalUploadsToday: rows.reduce((s, r) => s + r.totalUploadsToday, 0),
+    averagePct: hasCustomRange
+      ? avgPctAll
+      : (totalChannelsAll > 0 ? Number(Math.min(100, (totalUploadedChAll / totalChannelsAll) * 100).toFixed(1)) : 0),
+    totalEarnings: Number(rows.reduce((s, r) => s + r.earning, 0).toFixed(2)),
   }
 
   return {
@@ -257,6 +385,7 @@ export async function buildReportData(options?: ReportRangeOptions): Promise<Dai
       ? `Creator Hub — User Activity Report (${days} ${days === 1 ? 'Day' : 'Days'})`
       : 'Creator Hub — Daily User Activity Report',
     isRange: hasCustomRange,
+    days,
     dateLabel,
     generatedAtPkt,
     totals,
@@ -331,6 +460,9 @@ export async function sendDailyReportEmail(
     const pyBin = process.env.PYTHON_PATH || 'python3'
     const scriptPath = path.join(process.cwd(), 'tools', 'send_smtp_email.py')
     await execAsync(`"${pyBin}" "${scriptPath}" "${emailJsonPath}"`, { timeout: 60000 })
+  } catch (execErr: any) {
+    const detail = (execErr?.stderr || execErr?.message || 'SMTP send failed').trim()
+    throw new Error(`Email send failed: ${detail.slice(-300)}`)
   } finally {
     try { fs.unlinkSync(emailJsonPath) } catch {}
   }

@@ -61,6 +61,7 @@ export function AdminSettingsClient() {
   const [rangeUserId, setRangeUserId] = useState('all')
   const [reportUsers, setReportUsers] = useState<Array<{ id: string; name: string; email: string }>>([])
   const [rangeSending, setRangeSending] = useState(false)
+  const [rangeMsg, setRangeMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   useEffect(() => {
     fetchConfig()
@@ -191,6 +192,7 @@ export function AdminSettingsClient() {
 
   async function handleSendRangeReportEmail() {
     setRangeSending(true)
+    setRangeMsg(null)
     setMsg(null)
     try {
       const res = await fetch('/api/admin/daily-report', {
@@ -212,9 +214,13 @@ export function AdminSettingsClient() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to email range report')
-      setMsg({ type: 'success', text: data.message || 'Monthly/Range PDF report emailed!' })
+      const successText = data.message || 'Monthly/Range PDF report emailed!'
+      setRangeMsg({ type: 'success', text: successText })
+      setMsg({ type: 'success', text: successText })
     } catch (err: any) {
-      setMsg({ type: 'error', text: err.message })
+      const errText = err.message || 'Failed to email range report'
+      setRangeMsg({ type: 'error', text: errText })
+      setMsg({ type: 'error', text: errText })
     } finally {
       setRangeSending(false)
     }
@@ -732,6 +738,19 @@ export function AdminSettingsClient() {
             )}
           </div>
         </div>
+
+        {rangeMsg && (
+          <div
+            className={`p-3 rounded-xl text-xs font-medium flex items-center gap-2 border ${
+              rangeMsg.type === 'success'
+                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20'
+                : 'bg-destructive/10 text-destructive border-destructive/20'
+            }`}
+          >
+            {rangeMsg.type === 'success' ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+            <span>{rangeMsg.text}</span>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-border">
           <button
