@@ -33,6 +33,8 @@ export interface UserDailyReportRow {
 }
 
 export interface DailyReportPayload {
+  reportTitle?: string
+  isRange?: boolean
   dateLabel: string
   generatedAtPkt: string
   totals: {
@@ -45,6 +47,12 @@ export interface DailyReportPayload {
     totalUploadsToday: number
   }
   users: UserDailyReportRow[]
+}
+
+export interface ReportRangeOptions {
+  startDate?: string // YYYY-MM-DD in PKT
+  days?: number // number of days starting from startDate
+  userId?: string // optional single user ID ('all' or empty = all users)
 }
 
 const STORAGE_DIR = process.env.CAMPAIGN_STORAGE_DIR
@@ -112,10 +120,22 @@ export function getPktDateString(date = new Date()): string {
   }).format(date)
 }
 
-export async function buildDailyReportData(): Promise<DailyReportPayload> {
-  const todayStart = getPakistanTodayStart()
+export async function buildReportData(options?: ReportRangeOptions): Promise<DailyReportPayload> {
   const now = new Date()
-  const dateLabel = getPktDateString(now)
+  const hasCustomRange = Boolean(options?.startDate && /^\d{4}-\d{2}-\d{2}$/.test(options.startDate))
+  const days = hasCustomRange ? Math.max(1, Math.min(365, Number(options?.days) || 30)) : 1
+
+  const rangeStart = hasCustomRange
+    ? new Date(`${options!.startDate}T00:00:00+05:00`)
+    : getPakistanTodayStart()
+  const rangeEnd = new Date(rangeStart.getTime() + days * 24 * 60 * 60 * 1000)
+
+  const startStr = getPktDateString(rangeStart)
+  const endStr = getPktDateString(new Date(rangeEnd.getTime() - 1000))
+  const dateLabel = hasCustomRange
+    ? (days === 1 ? startStr : `${startStr} to ${endStr} (${days} Days)`)
+    : startStr
+
   const generatedAtPkt = new Intl.DateTimeFormat('en-US', {
     timeZone: 'Asia/Karachi',
     hour: '2-digit',
@@ -123,8 +143,14 @@ export async function buildDailyReportData(): Promise<DailyReportPayload> {
     hour12: true,
   }).format(now) + ' PKT'
 
+  const filterUserId = options?.userId && options.userId !== 'all' ? options.userId : undefined
+
   const users = await prisma.user.findMany({
-    where: { role: 'user', isActive: true },
+    where: {
+      role: 'user',
+      isActive: true,
+      ...(filterUserId ? { id: filterUserId } : {}),
+    },
     orderBy: { name: 'asc' },
     select: {
       id: true,
@@ -136,7 +162,7 @@ export async function buildDailyReportData(): Promise<DailyReportPayload> {
   const rows: UserDailyReportRow[] = []
 
   for (const user of users) {
-    const [activeChannels, addedToday, removedToday, todayAutomations] = await Promise.all([
+    const [activeChannels, addedInRange, removedInRange, rangeAutomations] = await Promise.all([
       prisma.channel.findMany({
         where: { userId: user.id, removedAt: null },
         select: {
@@ -150,17 +176,17 @@ export async function buildDailyReportData(): Promise<DailyReportPayload> {
         },
       }),
       prisma.channel.count({
-        where: { userId: user.id, addedAt: { gte: todayStart } },
+        where: { userId: user.id, addedAt: { gte: rangeStart, lt: rangeEnd } },
       }),
       prisma.channel.count({
-        where: { userId: user.id, removedAt: { gte: todayStart } },
+        where: { userId: user.id, removedAt: { gte: rangeStart, lt: rangeEnd } },
       }),
       prisma.automation.findMany({
         where: {
           userId: user.id,
           OR: [
-            { createdAt: { gte: todayStart } },
-            { updatedAt: { gte: todayStart } },
+            { createdAt: { gte: rangeStart, lt: rangeEnd } },
+            { updatedAt: { gte: rangeStart, lt: rangeEnd } },
           ],
         },
         select: {
@@ -184,15 +210,18 @@ export async function buildDailyReportData(): Promise<DailyReportPayload> {
 
     const uploadedChannelIds = new Set<string>()
     const campaignCounts = new Map<string, number>()
-    let totalUploadsToday = 0
+    let totalUploadsInRange = 0
 
-    for (const auto of todayAutomations) {
+    for (const auto of rangeAutomations) {
       const uploads = ((auto.options as Record<string, any>)?.mockVideoUploads || []) as any[]
       const fallbackCampaign = auto.campaign?.name || 'Unknown Campaign'
       for (const u of uploads) {
         if (!u?.youtubeLink) continue
-        if (u.uploadedAt && new Date(u.uploadedAt).getTime() < todayStart.getTime()) continue
-        totalUploadsToday++
+        if (u.uploadedAt) {
+          const ts = new Date(u.uploadedAt).getTime()
+          if (ts < rangeStart.getTime() || ts >= rangeEnd.getTime()) continue
+        }
+        totalUploadsInRange++
         if (u.channelId) uploadedChannelIds.add(String(u.channelId))
         const campName = String(u.campaign || fallbackCampaign).trim() || fallbackCampaign
         campaignCounts.set(campName, (campaignCounts.get(campName) || 0) + 1)
@@ -205,10 +234,10 @@ export async function buildDailyReportData(): Promise<DailyReportPayload> {
       email: user.email,
       totalChannels: activeChannels.length,
       deadChannels,
-      addedToday,
-      removedToday,
+      addedToday: addedInRange,
+      removedToday: removedInRange,
       uploadedChannelsToday: uploadedChannelIds.size,
-      totalUploadsToday,
+      totalUploadsToday: totalUploadsInRange,
       campaigns: Array.from(campaignCounts.entries()).map(([name, count]) => ({ name, count })),
     })
   }
@@ -224,6 +253,10 @@ export async function buildDailyReportData(): Promise<DailyReportPayload> {
   }
 
   return {
+    reportTitle: hasCustomRange
+      ? `Creator Hub — User Activity Report (${days} ${days === 1 ? 'Day' : 'Days'})`
+      : 'Creator Hub — Daily User Activity Report',
+    isRange: hasCustomRange,
     dateLabel,
     generatedAtPkt,
     totals,
@@ -231,11 +264,16 @@ export async function buildDailyReportData(): Promise<DailyReportPayload> {
   }
 }
 
+export async function buildDailyReportData(): Promise<DailyReportPayload> {
+  return buildReportData()
+}
+
 export async function generateDailyReportPdf(reportData: DailyReportPayload): Promise<string> {
   const reportsDir = path.join(STORAGE_DIR, 'reports')
   fs.mkdirSync(reportsDir, { recursive: true })
-  const jsonPath = path.join(reportsDir, `daily_report_${reportData.dateLabel}.json`)
-  const pdfPath = path.join(reportsDir, `CreatorHub_Daily_Report_${reportData.dateLabel}.pdf`)
+  const safeSlug = reportData.dateLabel.replace(/[^a-zA-Z0-9_-]+/g, '_')
+  const jsonPath = path.join(reportsDir, `report_${safeSlug}.json`)
+  const pdfPath = path.join(reportsDir, `CreatorHub_Report_${safeSlug}.pdf`)
 
   fs.writeFileSync(jsonPath, JSON.stringify(reportData, null, 2), 'utf8')
 
@@ -245,7 +283,10 @@ export async function generateDailyReportPdf(reportData: DailyReportPayload): Pr
   return pdfPath
 }
 
-export async function sendDailyReportEmail(config?: DailyReportConfig): Promise<{ sent: boolean; pdfPath: string; reportData: DailyReportPayload }> {
+export async function sendDailyReportEmail(
+  config?: DailyReportConfig,
+  rangeOptions?: ReportRangeOptions
+): Promise<{ sent: boolean; pdfPath: string; reportData: DailyReportPayload }> {
   const cfg = config || getDailyReportConfig()
   const smtpPass = decryptIfPresent(cfg.smtpPassEnc) || ''
 
@@ -253,17 +294,18 @@ export async function sendDailyReportEmail(config?: DailyReportConfig): Promise<
     throw new Error('Recipient email, SMTP username, and SMTP password/App Password are required.')
   }
 
-  const reportData = await buildDailyReportData()
+  const reportData = await buildReportData(rangeOptions)
   const pdfPath = await generateDailyReportPdf(reportData)
+  const isCustom = Boolean(rangeOptions?.startDate)
 
   const summaryLines = [
-    `Creator Hub Daily Activity Report — ${reportData.dateLabel} (${reportData.generatedAtPkt})`,
+    `${reportData.reportTitle || 'Creator Hub Activity Report'} — ${reportData.dateLabel} (${reportData.generatedAtPkt})`,
     '',
     `Total Users: ${reportData.totals.users}`,
     `Total Channels: ${reportData.totals.totalChannels} (Dead: ${reportData.totals.deadChannels})`,
-    `Added Today: +${reportData.totals.addedToday}`,
-    `Removed Today: -${reportData.totals.removedToday}`,
-    `Channels Uploaded Today: ${reportData.totals.uploadedChannelsToday} (${reportData.totals.totalUploadsToday} total uploads)`,
+    `Added: +${reportData.totals.addedToday}`,
+    `Removed: -${reportData.totals.removedToday}`,
+    `Channels Uploaded: ${reportData.totals.uploadedChannelsToday} (${reportData.totals.totalUploadsToday} total uploads)`,
     '',
     'Per-user breakdown is attached as a PDF.',
   ]
@@ -278,7 +320,7 @@ export async function sendDailyReportEmail(config?: DailyReportConfig): Promise<
       smtpUser: cfg.smtpUser,
       smtpPass,
       recipientEmail: cfg.recipientEmail,
-      subject: `Creator Hub Daily Report (${reportData.dateLabel})`,
+      subject: `Creator Hub ${isCustom ? 'Activity' : 'Daily'} Report (${reportData.dateLabel})`,
       body: summaryLines.join('\n'),
       pdfPath,
     }),
@@ -293,6 +335,8 @@ export async function sendDailyReportEmail(config?: DailyReportConfig): Promise<
     try { fs.unlinkSync(emailJsonPath) } catch {}
   }
 
-  saveDailyReportConfig({ lastSentDatePkt: reportData.dateLabel })
+  if (!isCustom) {
+    saveDailyReportConfig({ lastSentDatePkt: reportData.dateLabel })
+  }
   return { sent: true, pdfPath, reportData }
 }

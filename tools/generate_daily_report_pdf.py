@@ -57,13 +57,16 @@ def generate_pdf(data: dict, out_pdf: str):
     font_td_bold = load_font(13, bold=True)
     font_small = load_font(11, bold=False)
 
+    is_range = bool(data.get("isRange"))
+    report_title = data.get("reportTitle") or "Creator Hub — Daily User Activity Report"
+
     def new_page(page_num: int):
         img = Image.new("RGB", (W, H), "#FFFFFF")
         draw = ImageDraw.Draw(img)
         # Header bar
         draw.rectangle([0, 0, W, 110], fill="#1E1B4B")
-        draw.text((MARGIN, 24), "Creator Hub — Daily User Activity Report", fill="#FFFFFF", font=font_title)
-        draw.text((MARGIN, 66), f"Report Date (PKT): {data.get('dateLabel', '')}   |   Generated: {data.get('generatedAtPkt', '')}", fill="#C7D2FE", font=font_sub)
+        draw.text((MARGIN, 24), report_title, fill="#FFFFFF", font=font_title)
+        draw.text((MARGIN, 66), f"Period (PKT): {data.get('dateLabel', '')}   |   Generated: {data.get('generatedAtPkt', '')}", fill="#C7D2FE", font=font_sub)
         draw.text((W - MARGIN - 90, 42), f"Page {page_num}", fill="#A5B4FC", font=font_sub)
         pages.append(img)
         return img, draw
@@ -73,13 +76,14 @@ def generate_pdf(data: dict, out_pdf: str):
 
     # Summary KPI cards
     totals = data.get("totals", {})
+    period_suffix = "PERIOD" if is_range else "TODAY"
     cards = [
         ("TOTAL USERS", str(totals.get("users", 0)), "#4F46E5"),
         ("TOTAL CHANNELS", str(totals.get("totalChannels", 0)), "#0EA5E9"),
         ("DEAD CHANNELS", str(totals.get("deadChannels", 0)), "#E11D48"),
-        ("ADDED TODAY", f"+{totals.get('addedToday', 0)}", "#10B981"),
-        ("REMOVED TODAY", f"-{totals.get('removedToday', 0)}", "#F97316"),
-        ("UPLOADED TODAY", str(totals.get("uploadedChannelsToday", 0)), "#8B5CF6"),
+        (f"ADDED ({period_suffix})", f"+{totals.get('addedToday', 0)}", "#10B981"),
+        (f"REMOVED ({period_suffix})", f"-{totals.get('removedToday', 0)}", "#F97316"),
+        (f"UPLOADED ({period_suffix})", str(totals.get("uploadedChannelsToday", 0)), "#8B5CF6"),
     ]
     gap = 14
     card_w = (W - 2 * MARGIN - gap * (len(cards) - 1)) // len(cards)
@@ -125,7 +129,7 @@ def generate_pdf(data: dict, out_pdf: str):
             if camp_list:
                 camp_str = ", ".join(f"{c['name']} ({c['count']})" for c in camp_list)
             else:
-                camp_str = "No uploads today"
+                camp_str = "No uploads in period" if is_range else "No uploads today"
 
             camp_lines = wrap_text(draw, camp_str, font_td, cols[6][1] - 20)
             row_h = max(48, 18 + len(camp_lines) * 18)

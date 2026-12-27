@@ -5,7 +5,7 @@ import * as path from 'path'
 import {
   getDailyReportConfig,
   saveDailyReportConfig,
-  buildDailyReportData,
+  buildReportData,
   generateDailyReportPdf,
   sendDailyReportEmail,
 } from '@/lib/daily-report'
@@ -17,9 +17,13 @@ export async function GET(req: NextRequest) {
     await requireAdmin()
     const { searchParams } = new URL(req.url)
     const format = searchParams.get('format')
+    const startDate = searchParams.get('startDate') || undefined
+    const daysParam = searchParams.get('days')
+    const days = daysParam ? Number(daysParam) : undefined
+    const userId = searchParams.get('userId') || undefined
 
     if (format === 'pdf') {
-      const reportData = await buildDailyReportData()
+      const reportData = await buildReportData({ startDate, days, userId })
       const pdfPath = await generateDailyReportPdf(reportData)
       const pdfBuffer = fs.readFileSync(pdfPath)
       return new NextResponse(pdfBuffer, {
@@ -32,7 +36,7 @@ export async function GET(req: NextRequest) {
     }
 
     const cfg = getDailyReportConfig()
-    const preview = await buildDailyReportData()
+    const preview = await buildReportData({ startDate, days, userId })
 
     return NextResponse.json({
       config: {
@@ -58,7 +62,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json()
     const action = body?.action || 'save'
 
-    if (action === 'send_now') {
+    if (action === 'send_now' || action === 'send_range') {
       // Save any provided fields first if included
       if (body.recipientEmail || body.smtpUser || body.smtpPass) {
         saveDailyReportConfig({
@@ -71,10 +75,18 @@ export async function POST(req: NextRequest) {
           sendHourPkt: body.sendHourPkt,
         })
       }
-      const res = await sendDailyReportEmail()
+      const rangeOptions =
+        action === 'send_range' && body.startDate
+          ? {
+              startDate: String(body.startDate),
+              days: Number(body.days) || 30,
+              userId: body.userId ? String(body.userId) : undefined,
+            }
+          : undefined
+      const res = await sendDailyReportEmail(undefined, rangeOptions)
       return NextResponse.json({
         success: true,
-        message: `Daily PDF report sent to ${getDailyReportConfig().recipientEmail}!`,
+        message: `PDF report (${res.reportData.dateLabel}) sent to ${getDailyReportConfig().recipientEmail}!`,
         dateLabel: res.reportData.dateLabel,
       })
     }

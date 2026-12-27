@@ -15,6 +15,7 @@ import {
   Key,
   Mail,
   FileDown,
+  Calendar,
 } from 'lucide-react'
 
 export function AdminSettingsClient() {
@@ -50,6 +51,16 @@ export function AdminSettingsClient() {
   const [lastSentDatePkt, setLastSentDatePkt] = useState<string | null>(null)
   const [reportSaving, setReportSaving] = useState(false)
   const [reportSending, setReportSending] = useState(false)
+
+  // Monthly / Custom Range Report PDF state
+  const [rangeStartDate, setRangeStartDate] = useState(() => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`
+  })
+  const [rangeDays, setRangeDays] = useState(30)
+  const [rangeUserId, setRangeUserId] = useState('all')
+  const [reportUsers, setReportUsers] = useState<Array<{ id: string; name: string; email: string }>>([])
+  const [rangeSending, setRangeSending] = useState(false)
 
   useEffect(() => {
     fetchConfig()
@@ -96,6 +107,15 @@ export function AdminSettingsClient() {
           setSmtpUser(data.config.smtpUser || '')
           setHasSmtpPass(Boolean(data.config.hasSmtpPass))
           setLastSentDatePkt(data.config.lastSentDatePkt || null)
+        }
+        if (Array.isArray(data.preview?.users)) {
+          setReportUsers(
+            data.preview.users.map((u: any) => ({
+              id: u.userId,
+              name: u.name || u.email,
+              email: u.email,
+            }))
+          )
         }
       }
     } catch (e) {}
@@ -158,6 +178,45 @@ export function AdminSettingsClient() {
       setMsg({ type: 'error', text: err.message })
     } finally {
       setReportSending(false)
+    }
+  }
+
+  function getComputedEndDate(startStr: string, daysCount: number): string {
+    if (!startStr) return ''
+    const start = new Date(`${startStr}T00:00:00`)
+    if (Number.isNaN(start.getTime())) return ''
+    const end = new Date(start.getTime() + (Math.max(1, daysCount) - 1) * 24 * 60 * 60 * 1000)
+    return `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`
+  }
+
+  async function handleSendRangeReportEmail() {
+    setRangeSending(true)
+    setMsg(null)
+    try {
+      const res = await fetch('/api/admin/daily-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'send_range',
+          startDate: rangeStartDate,
+          days: rangeDays,
+          userId: rangeUserId,
+          enabled: reportEnabled,
+          recipientEmail,
+          smtpHost,
+          smtpPort,
+          smtpUser,
+          smtpPass: smtpPass || undefined,
+          sendHourPkt: 23,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to email range report')
+      setMsg({ type: 'success', text: data.message || 'Monthly/Range PDF report emailed!' })
+    } catch (err: any) {
+      setMsg({ type: 'error', text: err.message })
+    } finally {
+      setRangeSending(false)
     }
   }
 
@@ -590,6 +649,112 @@ export function AdminSettingsClient() {
             </button>
           </div>
         </form>
+      </div>
+
+      {/* 4. Monthly / Custom Date Range User Report PDF */}
+      <div className="bg-card border border-border rounded-2xl p-6 shadow-xs space-y-5">
+        <div className="flex items-start justify-between border-b border-border pb-4 gap-3 flex-wrap">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center">
+              <Calendar size={20} />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-foreground">Monthly / Custom Range User Report PDF</h2>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Start Date aur us se aage jitne din ki report chahiye select karke har user (ya kisi ek user) ki PDF download ya email karein.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-foreground mb-1.5">Select User</label>
+            <select
+              value={rangeUserId}
+              onChange={(e) => setRangeUserId(e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-background border border-input rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="all">All Users (Har User ka Breakdown)</option>
+              {reportUsers.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name} ({u.email})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-foreground mb-1.5">Start Date (PKT)</label>
+            <input
+              type="date"
+              value={rangeStartDate}
+              onChange={(e) => setRangeStartDate(e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-background border border-input rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-foreground mb-1.5">
+              Number of Days (Start Date se aage)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={1}
+                max={365}
+                value={rangeDays}
+                onChange={(e) => setRangeDays(Math.max(1, Math.min(365, Number(e.target.value) || 1)))}
+                className="w-full px-3.5 py-2.5 bg-background border border-input rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+              <div className="flex items-center gap-1 shrink-0">
+                {[7, 15, 30].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setRangeDays(d)}
+                    className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+                      rangeDays === d
+                        ? 'bg-primary text-primary-foreground border-primary'
+                        : 'border-border bg-background hover:bg-muted text-muted-foreground'
+                    }`}
+                  >
+                    {d}d
+                  </button>
+                ))}
+              </div>
+            </div>
+            {rangeStartDate && (
+              <p className="text-[11px] text-muted-foreground mt-1">
+                Range: <span className="font-mono font-semibold text-foreground">{rangeStartDate}</span> →{' '}
+                <span className="font-mono font-semibold text-foreground">{getComputedEndDate(rangeStartDate, rangeDays)}</span> ({rangeDays} days)
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-border">
+          <button
+            type="button"
+            onClick={handleSendRangeReportEmail}
+            disabled={rangeSending || !rangeStartDate || !recipientEmail || !smtpUser}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs font-semibold hover:bg-emerald-500/20 transition-colors disabled:opacity-50"
+            title={!recipientEmail || !smtpUser ? 'Configure SMTP above to email report' : 'Email this range PDF'}
+          >
+            <Send size={14} />
+            <span>{rangeSending ? 'Emailing PDF...' : 'Email Range PDF'}</span>
+          </button>
+
+          <a
+            href={`/api/admin/daily-report?format=pdf&startDate=${encodeURIComponent(rangeStartDate)}&days=${rangeDays}&userId=${encodeURIComponent(rangeUserId)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-5 py-2 bg-primary text-primary-foreground rounded-xl text-xs font-semibold hover:bg-primary/90 transition-colors shadow-sm"
+          >
+            <FileDown size={14} />
+            <span>Download Range PDF</span>
+          </a>
+        </div>
       </div>
     </div>
   )
