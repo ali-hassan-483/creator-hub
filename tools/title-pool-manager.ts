@@ -8,11 +8,16 @@
 
 import * as fs from 'fs'
 import * as path from 'path'
-import { getCampaignDir, getSourcesDir, getClipsDir, getTranscriptsDir, loadTranscript, segmentsToSrt } from './campaign-processor'
+import { exec } from 'child_process'
+import { promisify } from 'util'
+import { getCampaignDir, getSourcesDir, getClipsDir, getAssetsDir, getTranscriptsDir, loadTranscript, segmentsToSrt } from './campaign-processor'
 import { generateBatchMetadataFromGuidelines, AiMetadataConfig } from './ai-clipper'
 import { getCampaignPlatforms } from '../lib/platform-config'
 import { getVideoInfo } from './video-editor'
 import { transcribeVideo, generateAssSubtitles, burnSubtitlesIntoVideo, SubtitleConfig } from './subtitle-generator'
+import { downloadLogoOverlay } from './drive-downloader'
+
+const execAsync = promisify(exec)
 
 export interface PooledTitle {
   id: string
@@ -163,60 +168,187 @@ export function buildSubtitleConfigFromCampaign(
   }
 }
 
+async function resolveReadyLogoPath(campaignId: string, cfg: Record<string, any>): Promise<string | undefined> {
+  const assetsDir = getAssetsDir(campaignId)
+  fs.mkdirSync(assetsDir, { recursive: true })
+
+  let logoPath: string | undefined
+  if (cfg.logoOverlayUrl) {
+    try {
+      const dl = await downloadLogoOverlay(cfg.logoOverlayUrl, assetsDir)
+      if (dl) logoPath = dl
+    } catch {}
+  }
+  if (!logoPath && fs.existsSync(assetsDir)) {
+    const existing = fs.readdirSync(assetsDir).filter((f) => !f.startsWith('.') && !f.endsWith('.part'))
+    if (existing.length > 0) logoPath = path.join(assetsDir, existing[0])
+  }
+  if (!logoPath) return undefined
+
+  const style = String(cfg.logoStyle || cfg.logoBgStyle || 'transparent').toLowerCase()
+  if (style && style !== 'transparent' && style !== 'none') {
+    try {
+      const tmpDir = path.join(assetsDir, 'tmp_styled')
+      fs.mkdirSync(tmpDir, { recursive: true })
+      const pyBin = process.env.PYTHON_PATH || 'python3'
+      const toolsDir = path.join(process.cwd(), 'tools').replace(/\\/g, '/')
+      const escLogo = logoPath.replace(/\\/g, '/').replace(/'/g, "\\'")
+      const escTmp = tmpDir.replace(/\\/g, '/').replace(/'/g, "\\'")
+      const escStyle = style.replace(/'/g, "\\'")
+      const cmd = `${pyBin} -c "import sys; sys.path.insert(0, '${toolsDir}'); from story_recut_editor import prepare_logo_image; print(prepare_logo_image('${escLogo}', '${escStyle}', '${escTmp}') or '')"`
+      const { stdout } = await execAsync(cmd, { timeout: 30000 })
+      const styled = stdout.trim().split(/\r?\n/).pop()?.trim()
+      if (styled && fs.existsSync(styled)) return styled
+    } catch {}
+  }
+  return logoPath
+}
+
+function calcLogoOverlayXY(posStr?: string, heightPct?: any): { x: string; y: string } {
+  const pos = String(posStr || 'Bottom Center').toLowerCase().replace(/\s+/g, '_')
+  let x = '(W-w)/2'
+  if (pos.includes('left')) x = '40'
+  else if (pos.includes('right')) x = 'W-w-40'
+  else if (pos.includes('center')) x = '(W-w)/2'
+
+  if (heightPct !== undefined && heightPct !== null && String(heightPct).trim() !== '') {
+    const hp = Number(heightPct)
+    if (!Number.isNaN(hp)) {
+      return { x, y: `trunc(H*${(hp / 100).toFixed(3)})-(h/2)` }
+    }
+  }
+
+  let y = 'H-h-40'
+  if (pos.includes('top')) y = '40'
+  else if (pos.includes('bottom')) y = 'H-h-40'
+  else if (pos.includes('center') || pos.includes('middle')) y = '(H-h)/2'
+  return { x, y }
+}
+
+export async function processReadyClipWithOverlays(
+  srcPath: string,
+  destPath: string,
+  campaignId: string,
+  cfg: Record<string, any>
+): Promise<{ ok: boolean; subtitled: boolean; logoApplied: boolean }> {
+  const wantSubtitles = cfg.readyToPostSubtitles === 'yes'
+  const wantLogo = cfg.readyToPostLogo === 'yes'
+  const baseName = path.basename(srcPath, path.extname(srcPath))
+  const transcriptsDir = getTranscriptsDir(campaignId)
+  fs.mkdirSync(transcriptsDir, { recursive: true })
+
+  const info = await getVideoInfo(srcPath)
+  const videoW = info.width || 1080
+  const videoH = info.height || 1920
+
+  let assPath: string | null = null
+  if (wantSubtitles) {
+    let segments = loadTranscript(srcPath, campaignId)
+    if (segments.length === 0) {
+      const workDir = path.join(transcriptsDir, 'tmp', baseName)
+      segments = await transcribeVideo(srcPath, workDir)
+      if (segments.length > 0) {
+        fs.writeFileSync(path.join(transcriptsDir, `${baseName}.json`), JSON.stringify(segments, null, 2), 'utf8')
+        fs.writeFileSync(path.join(transcriptsDir, `${baseName}.srt`), segmentsToSrt(segments), 'utf8')
+      }
+    }
+    if (segments.length === 0) {
+      console.warn(`[ReadyToPost:Subtitles:${campaignId}] No speech detected in ${baseName} — skipping`)
+      if (fs.existsSync(destPath)) {
+        try { fs.unlinkSync(destPath) } catch {}
+      }
+      return { ok: false, subtitled: false, logoApplied: false }
+    }
+    const subCfg = buildSubtitleConfigFromCampaign(cfg, videoW, videoH)
+    const workDir = path.join(transcriptsDir, 'tmp', `sub_${baseName}`)
+    fs.mkdirSync(workDir, { recursive: true })
+    assPath = path.join(workDir, `${baseName}.ass`)
+    generateAssSubtitles(segments, assPath, subCfg)
+  }
+
+  let logoPath: string | undefined
+  if (wantLogo) {
+    logoPath = await resolveReadyLogoPath(campaignId, cfg)
+    if (!logoPath) {
+      console.warn(`[ReadyToPost:Logo:${campaignId}] Logo enabled but no logo found/downloaded for ${baseName} — skipping`)
+      if (fs.existsSync(destPath)) {
+        try { fs.unlinkSync(destPath) } catch {}
+      }
+      return { ok: false, subtitled: false, logoApplied: false }
+    }
+  }
+
+  if (assPath && logoPath) {
+    const safeAss = assPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'")
+    const logoW = Math.max(20, Math.min(1000, Math.round(videoW * ((Number(cfg.overlayWidthPercent) || 40) / 100))))
+    const { x, y } = calcLogoOverlayXY(cfg.overlayPosition || 'Bottom Center', cfg.overlayHeightPercent)
+    const ffmpegBin = process.env.FFMPEG_PATH || 'ffmpeg'
+    const cmd = `${ffmpegBin} -hide_banner -loglevel error -y -i "${srcPath}" -i "${logoPath}" -filter_complex "[1:v]scale=${logoW}:-1[logo];[0:v]ass='${safeAss}'[v_ass];[v_ass][logo]overlay=${x}:${y}[final_v]" -map "[final_v]" -map "0:a?" -c:v libx264 -preset veryfast -crf 23 -threads 0 -c:a copy "${destPath}"`
+    try {
+      await execAsync(cmd, { maxBuffer: 10 * 1024 * 1024, timeout: 3 * 60 * 1000 })
+      return { ok: true, subtitled: true, logoApplied: true }
+    } catch (e: any) {
+      console.error(`[ReadyToPost:Overlay:${campaignId}] FFMPEG subtitles+logo failed for ${baseName}:`, e?.stderr?.slice(-300) || e?.message)
+      if (fs.existsSync(destPath)) { try { fs.unlinkSync(destPath) } catch {} }
+      return { ok: false, subtitled: false, logoApplied: false }
+    }
+  }
+
+  if (logoPath) {
+    const logoW = Math.max(20, Math.min(1000, Math.round(videoW * ((Number(cfg.overlayWidthPercent) || 40) / 100))))
+    const { x, y } = calcLogoOverlayXY(cfg.overlayPosition || 'Bottom Center', cfg.overlayHeightPercent)
+    const ffmpegBin = process.env.FFMPEG_PATH || 'ffmpeg'
+    const cmd = `${ffmpegBin} -hide_banner -loglevel error -y -i "${srcPath}" -i "${logoPath}" -filter_complex "[1:v]scale=${logoW}:-1[logo];[0:v][logo]overlay=${x}:${y}[final_v]" -map "[final_v]" -map "0:a?" -c:v libx264 -preset veryfast -crf 23 -threads 0 -c:a copy "${destPath}"`
+    try {
+      await execAsync(cmd, { maxBuffer: 10 * 1024 * 1024, timeout: 3 * 60 * 1000 })
+      return { ok: true, subtitled: false, logoApplied: true }
+    } catch (e: any) {
+      console.error(`[ReadyToPost:Logo:${campaignId}] FFMPEG logo failed for ${baseName}:`, e?.stderr?.slice(-300) || e?.message)
+      if (fs.existsSync(destPath)) { try { fs.unlinkSync(destPath) } catch {} }
+      return { ok: false, subtitled: false, logoApplied: false }
+    }
+  }
+
+  if (assPath) {
+    const ok = await burnSubtitlesIntoVideo(srcPath, assPath, destPath)
+    if (!ok) {
+      if (fs.existsSync(destPath)) { try { fs.unlinkSync(destPath) } catch {} }
+      return { ok: false, subtitled: false, logoApplied: false }
+    }
+    return { ok: true, subtitled: true, logoApplied: false }
+  }
+
+  fs.copyFileSync(srcPath, destPath)
+  return { ok: true, subtitled: false, logoApplied: false }
+}
+
 export async function burnSubtitlesOnReadyClip(
   srcPath: string,
   destPath: string,
   campaignId: string,
   cfg: Record<string, any>
 ): Promise<boolean> {
-  const transcriptsDir = getTranscriptsDir(campaignId)
-  fs.mkdirSync(transcriptsDir, { recursive: true })
-
-  const baseName = path.basename(srcPath, path.extname(srcPath))
-  let segments = loadTranscript(srcPath, campaignId)
-
-  if (segments.length === 0) {
-    const workDir = path.join(transcriptsDir, 'tmp', baseName)
-    segments = await transcribeVideo(srcPath, workDir)
-    if (segments.length > 0) {
-      fs.writeFileSync(path.join(transcriptsDir, `${baseName}.json`), JSON.stringify(segments, null, 2), 'utf8')
-      fs.writeFileSync(path.join(transcriptsDir, `${baseName}.srt`), segmentsToSrt(segments), 'utf8')
-    }
-  }
-
-  if (segments.length === 0) {
-    console.warn(`[ReadyToPost:Subtitles:${campaignId}] No speech detected in ${baseName} — skipping (not adding unsubtitled clip to pool)`)
-    if (fs.existsSync(destPath)) {
-      try { fs.unlinkSync(destPath) } catch {}
-    }
-    return false
-  }
-
-  const info = await getVideoInfo(srcPath)
-  const subCfg = buildSubtitleConfigFromCampaign(cfg, info.width || 1080, info.height || 1920)
-  const workDir = path.join(transcriptsDir, 'tmp', `sub_${baseName}`)
-  fs.mkdirSync(workDir, { recursive: true })
-  const assPath = path.join(workDir, `${baseName}.ass`)
-  generateAssSubtitles(segments, assPath, subCfg)
-
-  const ok = await burnSubtitlesIntoVideo(srcPath, assPath, destPath)
-  if (!ok) {
-    console.warn(`[ReadyToPost:Subtitles:${campaignId}] FFMPEG subtitle burn failed for ${baseName} — skipping (not adding unsubtitled clip to pool)`)
-    if (fs.existsSync(destPath)) {
-      try { fs.unlinkSync(destPath) } catch {}
-    }
-    return false
-  }
-  return true
+  const res = await processReadyClipWithOverlays(srcPath, destPath, campaignId, {
+    ...cfg,
+    readyToPostSubtitles: 'yes',
+  })
+  return res.ok
 }
 
-function isClipAlreadySubtitled(dir: string, clipFile: string): boolean {
+function isClipAlreadyProcessed(
+  dir: string,
+  clipFile: string,
+  needSubtitles: boolean,
+  needLogo: boolean
+): boolean {
   const metaFile = clipFile.replace(/\.[^.]+$/, '.meta.json')
   const metaPath = path.join(dir, metaFile)
   if (!fs.existsSync(metaPath)) return false
   try {
     const data = JSON.parse(fs.readFileSync(metaPath, 'utf8'))
-    return data?.subtitledOnly === true
+    if (needSubtitles && data?.subtitledOnly !== true) return false
+    if (needLogo && data?.logoApplied !== true) return false
+    return data?.readyProcessed === true || data?.subtitledOnly === true || data?.logoApplied === true
   } catch {
     return false
   }
@@ -261,8 +393,10 @@ export async function syncReadyToPostCampaign(
   const sourcesDir = getSourcesDir(campaignId)
   const rootClipsDir = getClipsDir(campaignId)
   const burnSubtitles = cfg.readyToPostSubtitles === 'yes'
+  const addLogo = cfg.readyToPostLogo === 'yes'
+  const needsProcessing = burnSubtitles || addLogo
   const platforms = getCampaignPlatforms(cfg)
-  const targetClipDirs = burnSubtitles
+  const targetClipDirs = needsProcessing
     ? platforms.map((p) => getClipsDir(campaignId, p))
     : [rootClipsDir]
 
@@ -272,14 +406,14 @@ export async function syncReadyToPostCampaign(
     }
   }
 
-  // Ensure 100 titles in pool BEFORE processing clips so each burned clip gets .meta.json immediately
+  // Ensure 100 titles in pool BEFORE processing clips so each processed clip gets .meta.json immediately
   try {
     await ensureTitlesPool(campaignId, cfg, POOL_TARGET_SIZE)
   } catch (e: any) {
     console.warn(`[ReadyToPost:${campaignId}] Title pool pre-fill warning:`, e?.message || e)
   }
 
-  const attachMetaIfMissing = (dir: string, clipFile: string, isSubtitled: boolean) => {
+  const attachMetaIfMissing = (dir: string, clipFile: string, isSubtitled: boolean, isLogoApplied: boolean) => {
     const metaFile = clipFile.replace(/\.[^.]+$/, '.meta.json')
     const metaPath = path.join(dir, metaFile)
     if (fs.existsSync(metaPath)) return
@@ -296,6 +430,8 @@ export async function syncReadyToPostCampaign(
         createdAt: new Date().toISOString(),
         readyToPost: true,
         subtitledOnly: isSubtitled,
+        logoApplied: isLogoApplied,
+        readyProcessed: isSubtitled || isLogoApplied,
       }, null, 2),
       'utf8'
     )
@@ -304,7 +440,7 @@ export async function syncReadyToPostCampaign(
   const postedDir = path.join(rootClipsDir, 'posted')
   const postedFiles = new Set(fs.existsSync(postedDir) ? fs.readdirSync(postedDir) : [])
 
-  // 1. Mirror (or burn subtitles onto) any videos from sourcesDir to targetClipDirs
+  // 1. Mirror (or apply subtitles/logo onto) any videos from sourcesDir to targetClipDirs
   if (fs.existsSync(sourcesDir)) {
     const sourceVideos = fs
       .readdirSync(sourcesDir)
@@ -319,39 +455,39 @@ export async function syncReadyToPostCampaign(
         fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, time: new Date().toISOString() }))
       } catch {}
 
-      if (burnSubtitles) {
+      if (needsProcessing) {
         const primaryDest = path.join(targetClipDirs[0], file)
-        let isSubtitled = fs.existsSync(primaryDest) && isClipAlreadySubtitled(targetClipDirs[0], file)
-        if (!isSubtitled) {
+        let isProcessed = fs.existsSync(primaryDest) && isClipAlreadyProcessed(targetClipDirs[0], file, burnSubtitles, addLogo)
+        if (!isProcessed) {
           try {
-            console.log(`[ReadyToPost:Subtitles:${campaignId}] Burning subtitles onto ${file}...`)
-            const burned = await burnSubtitlesOnReadyClip(srcPath, primaryDest, campaignId, cfg)
-            isSubtitled = burned
-            if (burned) {
-              // Remove stale meta if existed so new meta marks subtitledOnly: true
+            console.log(`[ReadyToPost:Overlay:${campaignId}] Processing ${file} (subtitles=${burnSubtitles}, logo=${addLogo})...`)
+            const res = await processReadyClipWithOverlays(srcPath, primaryDest, campaignId, cfg)
+            isProcessed = res.ok
+            if (res.ok) {
+              // Remove stale meta if existed so new meta marks flags accurately
               const oldMeta = path.join(targetClipDirs[0], file.replace(/\.[^.]+$/, '.meta.json'))
               if (fs.existsSync(oldMeta)) {
                 try { fs.unlinkSync(oldMeta) } catch {}
               }
-              attachMetaIfMissing(targetClipDirs[0], file, true)
+              attachMetaIfMissing(targetClipDirs[0], file, res.subtitled, res.logoApplied)
             }
           } catch (e) {
-            console.warn(`[ReadyToPost:Subtitles:${campaignId}] Failed processing ${file}:`, e)
+            console.warn(`[ReadyToPost:Overlay:${campaignId}] Failed processing ${file}:`, e)
           }
         }
-        // Copy burned clip to any additional target platforms ONLY if subtitles actually burned
-        if (isSubtitled) {
+        // Copy processed clip to any additional target platforms ONLY if processing succeeded
+        if (isProcessed) {
           for (let i = 1; i < targetClipDirs.length; i++) {
             const extraDest = path.join(targetClipDirs[i], file)
-            const extraSubtitled = fs.existsSync(extraDest) && isClipAlreadySubtitled(targetClipDirs[i], file)
-            if (!extraSubtitled && fs.existsSync(primaryDest)) {
+            const extraProcessed = fs.existsSync(extraDest) && isClipAlreadyProcessed(targetClipDirs[i], file, burnSubtitles, addLogo)
+            if (!extraProcessed && fs.existsSync(primaryDest)) {
               try {
                 fs.copyFileSync(primaryDest, extraDest)
                 const oldExtraMeta = path.join(targetClipDirs[i], file.replace(/\.[^.]+$/, '.meta.json'))
                 if (fs.existsSync(oldExtraMeta)) {
                   try { fs.unlinkSync(oldExtraMeta) } catch {}
                 }
-                attachMetaIfMissing(targetClipDirs[i], file, true)
+                attachMetaIfMissing(targetClipDirs[i], file, burnSubtitles, addLogo)
               } catch {}
             }
           }
@@ -379,7 +515,7 @@ export async function syncReadyToPostCampaign(
     totalClipsReady += allClips.length
 
     for (const clipFile of allClips) {
-      attachMetaIfMissing(dir, clipFile, burnSubtitles)
+      attachMetaIfMissing(dir, clipFile, burnSubtitles, addLogo)
     }
   }
 

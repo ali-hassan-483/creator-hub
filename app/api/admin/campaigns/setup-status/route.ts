@@ -41,18 +41,20 @@ async function getClipStatus(
     const { getTitlePoolStats } = await import('@/tools/title-pool-manager')
     const titleStats = getTitlePoolStats(campaignId)
     const needsSubtitles = campaignCfg?.readyToPostSubtitles === 'yes'
-    if (needsSubtitles) {
+    const needsLogo = campaignCfg?.readyToPostLogo === 'yes'
+    if (needsSubtitles || needsLogo) {
       const sourcesDir = getSourcesDir(campaignId)
       const sourceTotal = fs.existsSync(sourcesDir)
         ? fs.readdirSync(sourcesDir).filter(f => /\.(mp4|mov|mkv|webm)$/i.test(f) && !f.startsWith('.')).length
         : 0
-      const burnedCount = Math.max(ytClipCount, igClipCount)
-      const isBurning = sourceTotal > 0 && burnedCount < sourceTotal
+      const processedCount = Math.max(ytClipCount, igClipCount)
+      const isProcessing = sourceTotal > 0 && processedCount < sourceTotal
+      const label = needsSubtitles && needsLogo ? 'subtitles & logo' : needsLogo ? 'logo' : 'subtitles'
       return {
-        clipStatus: (isBurning ? 'generating' : 'ready') as 'generating' | 'ready',
-        clipProgress: isBurning
-          ? `⚙️ Burning subtitles... (${burnedCount}/${sourceTotal} ready)`
-          : `✅ ${burnedCount} subtitled clip(s) ready (${titleStats.unused} AI titles)`,
+        clipStatus: (isProcessing ? 'generating' : 'ready') as 'generating' | 'ready',
+        clipProgress: isProcessing
+          ? `⚙️ Adding ${label}... (${processedCount}/${sourceTotal} ready)`
+          : `✅ ${processedCount} processed clip(s) ready (${titleStats.unused} AI titles)`,
         clipError: null,
         editingApproved: true,
       }
@@ -275,12 +277,12 @@ export async function GET(req: NextRequest) {
           ? fs.readdirSync(sourcesDir).filter(f => !f.startsWith('.')).length
           : 0
         const isReady = cfg.readyToPost === 'yes'
-        const requireSubtitled = cfg.readyToPostSubtitles === 'yes'
+        const requireProcessed = cfg.readyToPostSubtitles === 'yes' || cfg.readyToPostLogo === 'yes'
         const ytClipCount = isReady
-          ? countReadyToPostClips(c.id, 'youtube', requireSubtitled)
+          ? countReadyToPostClips(c.id, 'youtube', requireProcessed)
           : countEditedClips(c.id, 'youtube')
         const igClipCount = isReady
-          ? countReadyToPostClips(c.id, 'instagram', requireSubtitled)
+          ? countReadyToPostClips(c.id, 'instagram', requireProcessed)
           : countEditedClips(c.id, 'instagram')
         const clipCount = ytClipCount + igClipCount
 
@@ -341,12 +343,12 @@ export async function GET(req: NextRequest) {
       ? fs.readdirSync(sourcesDir).filter(f => !f.startsWith('.'))
       : []
     const isReady2 = cfg.readyToPost === 'yes'
-    const requireSubtitled2 = cfg.readyToPostSubtitles === 'yes'
+    const requireProcessed2 = cfg.readyToPostSubtitles === 'yes' || cfg.readyToPostLogo === 'yes'
     const ytClipCount2 = isReady2
-      ? countReadyToPostClips(campaignId, 'youtube', requireSubtitled2)
+      ? countReadyToPostClips(campaignId, 'youtube', requireProcessed2)
       : countEditedClips(campaignId, 'youtube')
     const igClipCount2 = isReady2
-      ? countReadyToPostClips(campaignId, 'instagram', requireSubtitled2)
+      ? countReadyToPostClips(campaignId, 'instagram', requireProcessed2)
       : countEditedClips(campaignId, 'instagram')
     const clipCount = ytClipCount2 + igClipCount2
 

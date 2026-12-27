@@ -35,10 +35,10 @@ export async function POST(req: NextRequest) {
     }
 
     const cfg = (campaign.config as Record<string, any>) || {}
-    const forceSourcesForSubtitleBurn =
-      cfg.readyToPost === 'yes' && cfg.readyToPostSubtitles === 'yes'
+    const forceSourcesForOverlay =
+      cfg.readyToPost === 'yes' && (cfg.readyToPostSubtitles === 'yes' || cfg.readyToPostLogo === 'yes')
     const destinationDir =
-      targetType === 'clips' && !forceSourcesForSubtitleBurn
+      targetType === 'clips' && !forceSourcesForOverlay
         ? getClipsDir(campaignId)
         : getSourcesDir(campaignId)
 

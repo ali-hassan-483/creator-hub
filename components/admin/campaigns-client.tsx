@@ -53,6 +53,7 @@ const defaultFormState = {
   status: 'active' as 'draft' | 'active' | 'paused' | 'ended',
   readyToPost: 'no' as 'no' | 'yes',
   readyToPostSubtitles: 'no' as 'no' | 'yes',
+  readyToPostLogo: 'no' as 'no' | 'yes',
   subcampaignGid: '',
   submissionLink: '',
 
@@ -607,6 +608,7 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
       niche: formData.niche.trim(),
       readyToPost: formData.readyToPost,
       readyToPostSubtitles: formData.readyToPost === 'yes' ? formData.readyToPostSubtitles : 'no',
+      readyToPostLogo: formData.readyToPost === 'yes' ? formData.readyToPostLogo : 'no',
       subcampaignGid: formData.subcampaignGid.trim(),
       submissionLink: formData.submissionLink.trim(),
       fixYoutubeMentions: formData.fixYoutubeMentions,
@@ -750,6 +752,7 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
       dailyPostLimit: cfg.dailyPostLimit ?? 45,
       readyToPost: (cfg.readyToPost as 'no' | 'yes') || 'no',
       readyToPostSubtitles: (cfg.readyToPostSubtitles as 'no' | 'yes') || 'no',
+      readyToPostLogo: (cfg.readyToPostLogo as 'no' | 'yes') || 'no',
       submissionLink: cfg.submissionLink || '',
       whopChannelName: cfg.whopChannelName || '',
       cpm: cfg.cpm || '',
@@ -1231,9 +1234,9 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                                       <div className="flex items-center justify-between text-[10px] text-muted-foreground mb-0.5">
                                         <span className="font-semibold uppercase tracking-wider text-[9px]">Clips Pool</span>
                                         <span className="font-mono text-[10px] font-bold">
-                                          {isReadyToPost && cfg.readyToPostSubtitles !== 'yes' ? 'Unlimited' : (
-                                            isReadyToPost && cfg.readyToPostSubtitles === 'yes'
-                                              ? `${Math.max(ytCount, igCount)}/${ss.sourceCount || 0} Subtitled`
+                                          {isReadyToPost && cfg.readyToPostSubtitles !== 'yes' && cfg.readyToPostLogo !== 'yes' ? 'Unlimited' : (
+                                            isReadyToPost && (cfg.readyToPostSubtitles === 'yes' || cfg.readyToPostLogo === 'yes')
+                                              ? `${Math.max(ytCount, igCount)}/${ss.sourceCount || 0} Ready`
                                               : (hasYt && hasIg)
                                                 ? `YT:${ytCount} IG:${igCount}`
                                                 : `${totalCount}/100`
@@ -1278,8 +1281,8 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                                               <CheckCircle2 size={10} />
                                               <span>
                                                 {isReadyToPost
-                                                  ? (cfg.readyToPostSubtitles === 'yes'
-                                                      ? `Subtitled (${Math.max(ytCount, igCount)}/${ss.sourceCount || 0})`
+                                                  ? ((cfg.readyToPostSubtitles === 'yes' || cfg.readyToPostLogo === 'yes')
+                                                      ? `Ready (${Math.max(ytCount, igCount)}/${ss.sourceCount || 0})`
                                                       : 'Ready to Post (Unlimited)')
                                                   : `${ss.editingApproved ? 'Auto-Editing Active' : 'Ready'} (${totalCount})`}
                                               </span>
@@ -1423,7 +1426,7 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                       <td className="px-5 py-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           {/* Available Clips Badge in Admin - per-platform */}
-                          {isReadyToPost && cfg.readyToPostSubtitles !== 'yes' ? (
+                          {isReadyToPost && cfg.readyToPostSubtitles !== 'yes' && cfg.readyToPostLogo !== 'yes' ? (
                             <span
                               className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20"
                               title="Ready to post campaign: unlimited clips"
@@ -1644,29 +1647,48 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
                   </div>
 
                   {formData.readyToPost === 'yes' ? (
-                    <div>
-                      <label className="block text-xs font-medium text-foreground mb-1">
-                        Video par Subtitle Laga Hai?
-                      </label>
-                      <select
-                        value={formData.readyToPostSubtitles}
-                        onChange={(e: any) => {
-                          const val = e.target.value as 'no' | 'yes'
-                          setFormData({
-                            ...formData,
-                            readyToPostSubtitles: val,
-                            enableSubtitles: val === 'yes' ? 'Always Burn Subtitles' : 'Disabled (Fallback to AI Captions)',
-                          })
-                        }}
-                        className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                      >
-                        <option value="no">Yes, Subtitle Already Laga Hai (Upload as-is)</option>
-                        <option value="yes">No, Subtitles Add Karne Hain (Burn Subtitles Only)</option>
-                      </select>
-                      <p className="text-[10px] text-muted-foreground mt-1">
-                        Agar subtitle pehle se nahi laga to sirf subtitles burn honge (no cut/crop).
-                      </p>
-                    </div>
+                    <>
+                      <div>
+                        <label className="block text-xs font-medium text-foreground mb-1">
+                          Video par Subtitle Laga Hai?
+                        </label>
+                        <select
+                          value={formData.readyToPostSubtitles}
+                          onChange={(e: any) => {
+                            const val = e.target.value as 'no' | 'yes'
+                            setFormData({
+                              ...formData,
+                              readyToPostSubtitles: val,
+                              enableSubtitles: val === 'yes' ? 'Always Burn Subtitles' : 'Disabled (Fallback to AI Captions)',
+                            })
+                          }}
+                          className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                        >
+                          <option value="no">Yes, Subtitle Already Laga Hai (Upload as-is)</option>
+                          <option value="yes">No, Subtitles Add Karne Hain (Burn Subtitles Only)</option>
+                        </select>
+                        <p className="text-[10px] text-muted-foreground mt-1">
+                          Agar subtitle pehle se nahi laga to sirf subtitles burn honge (no cut/crop).
+                        </p>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-foreground mb-1">
+                          Video par Logo Lagana Hai?
+                        </label>
+                        <select
+                          value={formData.readyToPostLogo}
+                          onChange={(e: any) => setFormData({ ...formData, readyToPostLogo: e.target.value })}
+                          className="w-full px-3 py-2 bg-background border border-input rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                        >
+                          <option value="no">No — Logo Nahi Lagana</option>
+                          <option value="yes">Yes — Add Logo Overlay</option>
+                        </select>
+                        <p className="text-[10px] text-muted-foreground mt-1">
+                          Yes karne par neeche Visual Overlay &amp; Logo section show hoga.
+                        </p>
+                      </div>
+                    </>
                   ) : (
                     <>
                       <div>
@@ -2335,7 +2357,7 @@ export function CampaignsClient({ initialCampaigns, allUsers }: CampaignsClientP
               </div>
 
               {/* SECTION 5: VISUAL OVERLAY & LOGO */}
-              {formData.readyToPost !== 'yes' && (
+              {(formData.readyToPost !== 'yes' || formData.readyToPostLogo === 'yes') && (
               <div className="space-y-3 pt-3 border-t border-border">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                   <Image size={14} /> Visual Overlay & Logo

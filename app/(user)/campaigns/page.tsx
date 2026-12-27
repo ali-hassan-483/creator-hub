@@ -33,12 +33,12 @@ export default async function UserCampaignsPage() {
   const formatted = campaigns.map((c) => {
     const cfg = (c.config || {}) as Record<string, any>
     const isReady = cfg.readyToPost === 'yes'
-    const requireSubtitled = cfg.readyToPostSubtitles === 'yes'
+    const requireProcessed = cfg.readyToPostSubtitles === 'yes' || cfg.readyToPostLogo === 'yes'
     const ytClips = isReady
-      ? countReadyToPostClips(c.id, 'youtube', requireSubtitled)
+      ? countReadyToPostClips(c.id, 'youtube', requireProcessed)
       : countEditedClips(c.id, 'youtube')
     const igClips = isReady
-      ? countReadyToPostClips(c.id, 'instagram', requireSubtitled)
+      ? countReadyToPostClips(c.id, 'instagram', requireProcessed)
       : countEditedClips(c.id, 'instagram')
     return {
       id: c.id,

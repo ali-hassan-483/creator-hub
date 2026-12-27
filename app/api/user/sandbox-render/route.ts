@@ -173,12 +173,12 @@ async function executeSandboxRender(jobId: string, campaignId: string) {
       }
     }
 
-    if (cfg.readyToPost === 'yes' && cfg.readyToPostSubtitles === 'yes') {
-      update('rendering', 'Burning subtitles onto pre-edited clip (no cutting/cropping)...')
-      const { burnSubtitlesOnReadyClip } = await import('@/tools/title-pool-manager')
+    if (cfg.readyToPost === 'yes' && (cfg.readyToPostSubtitles === 'yes' || cfg.readyToPostLogo === 'yes')) {
+      update('rendering', 'Applying subtitles/logo onto pre-edited clip (no cutting/cropping)...')
+      const { processReadyClipWithOverlays } = await import('@/tools/title-pool-manager')
       const clipId = `sandbox_sub_${Date.now()}`
       const outPath = path.join(clipsDir, `${clipId}.mp4`)
-      await burnSubtitlesOnReadyClip(sourceVideo, outPath, campaignId, cfg)
+      const overlayRes = await processReadyClipWithOverlays(sourceVideo, outPath, campaignId, cfg)
 
       const metaJsonPath = path.join(clipsDir, `${clipId}.meta.json`)
       fs.writeFileSync(
@@ -193,12 +193,14 @@ async function executeSandboxRender(jobId: string, campaignId: string) {
           duration: Math.round(videoDuration * 100) / 100,
           createdAt: new Date().toISOString(),
           readyToPost: true,
-          subtitledOnly: true,
+          subtitledOnly: overlayRes.subtitled,
+          logoApplied: overlayRes.logoApplied,
+          readyProcessed: overlayRes.ok,
         }, null, 2),
         'utf8'
       )
 
-      update('completed', '✅ Sandbox pre-edited clip with subtitles rendered!', undefined, {
+      update('completed', '✅ Sandbox pre-edited clip rendered!', undefined, {
         clipId,
         campaignId,
         title: metadata.title,

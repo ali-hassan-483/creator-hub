@@ -169,16 +169,16 @@ function countFinalMp4InDir(dir: string): number {
     .length
 }
 
-function countReadyMp4InDir(dir: string, requireSubtitled: boolean): number {
+function countReadyMp4InDir(dir: string, requireProcessed: boolean): number {
   if (!fs.existsSync(dir)) return 0
   return fs.readdirSync(dir).filter((f) => {
     if (!/\.(mp4|mov|mkv|webm)$/i.test(f) || f.startsWith('.')) return false
-    if (!requireSubtitled) return true
+    if (!requireProcessed) return true
     const metaPath = path.join(dir, f.replace(/\.[^.]+$/, '.meta.json'))
     if (!fs.existsSync(metaPath)) return false
     try {
       const m = JSON.parse(fs.readFileSync(metaPath, 'utf8'))
-      return m?.subtitledOnly === true
+      return m?.readyProcessed === true || m?.subtitledOnly === true || m?.logoApplied === true
     } catch {
       return false
     }
@@ -305,8 +305,8 @@ export async function runCampaignSetup(
 
   // ── Ready to Post: Skip re-cutting, place directly (or burn subtitles only) into clips pool ──
   if (cfg.readyToPost === 'yes') {
-    if (cfg.readyToPostSubtitles === 'yes') {
-      log('⚡ Ready to Post + Subtitles campaign detected: Burning subtitles onto pre-edited clips...')
+    if (cfg.readyToPostSubtitles === 'yes' || cfg.readyToPostLogo === 'yes') {
+      log('⚡ Ready to Post + Overlays campaign detected: Processing subtitles/logo onto pre-edited clips...')
     } else {
       log('⚡ Ready to Post campaign detected: Copying videos directly to clips pool (skipping transcription & editing)...')
       for (const src of sourceVideoPaths) {

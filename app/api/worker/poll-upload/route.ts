@@ -423,7 +423,7 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        if (isReadyToPost && !hasMp4(clipsDir) && cfg.readyToPostSubtitles !== 'yes') {
+        if (isReadyToPost && !hasMp4(clipsDir) && cfg.readyToPostSubtitles !== 'yes' && cfg.readyToPostLogo !== 'yes') {
           // Fall back to sources directory (ready-to-post = upload sources as-is)
           const sourcesDir = getSourcesDir(campaign.id)
           if (hasMp4(sourcesDir)) {
@@ -452,12 +452,14 @@ export async function GET(req: NextRequest) {
           .readdirSync(clipsDir)
           .filter((f) => {
             if (!f.endsWith('.mp4') || postedFiles.has(f) || inProgressClips.has(f)) return false
-            if (isReadyToPost && cfg.readyToPostSubtitles === 'yes') {
+            if (isReadyToPost && (cfg.readyToPostSubtitles === 'yes' || cfg.readyToPostLogo === 'yes')) {
               const metaPath = path.join(clipsDir, f.replace(/\.mp4$/, '.meta.json'))
               if (!fs.existsSync(metaPath)) return false
               try {
                 const m = JSON.parse(fs.readFileSync(metaPath, 'utf8'))
-                return m?.subtitledOnly === true
+                if (cfg.readyToPostSubtitles === 'yes' && m?.subtitledOnly !== true) return false
+                if (cfg.readyToPostLogo === 'yes' && m?.logoApplied !== true) return false
+                return m?.readyProcessed === true || m?.subtitledOnly === true || m?.logoApplied === true
               } catch {
                 return false
               }
